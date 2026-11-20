@@ -99,12 +99,14 @@ export async function POST(req: NextRequest) {
             const arrayBuffer = await videoRes.arrayBuffer();
             const buffer = Buffer.from(arrayBuffer);
 
-            // สร้างโครงสร้างโฟลเดอร์แยกตาม ปี และ เดือน (เช่น public/uploads/videos/2026/09)
+            // สร้างโครงสร้างโฟลเดอร์แยกตาม ปี / เดือน / วัน (เวลาไทย Asia/Bangkok)
             const now = new Date();
-            const yearStr = now.getFullYear().toString();
-            const monthStr = (now.getMonth() + 1).toString().padStart(2, '0');
+            const bangkokNow = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }));
+            const yearStr = bangkokNow.getFullYear().toString();
+            const monthStr = (bangkokNow.getMonth() + 1).toString().padStart(2, '0');
+            const dayStr = bangkokNow.getDate().toString().padStart(2, '0');
 
-            const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'videos', yearStr, monthStr);
+            const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'videos', yearStr, monthStr, dayStr);
             if (!fs.existsSync(uploadDir)) {
               fs.mkdirSync(uploadDir, { recursive: true });
             }
@@ -121,8 +123,12 @@ export async function POST(req: NextRequest) {
               .replace(/[\/\\?%*:|"<>]/g, '-')
               .replace(/\s+/g, '_');
 
-            const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-            const timeStr = now.toTimeString().slice(0, 8).replace(/:/g, '');
+            const dateStr = `${yearStr}${monthStr}${dayStr}`;
+            const timeStr = [
+              bangkokNow.getHours().toString().padStart(2, '0'),
+              bangkokNow.getMinutes().toString().padStart(2, '0'),
+              bangkokNow.getSeconds().toString().padStart(2, '0'),
+            ].join('');
             const dateTimeCode = `${dateStr}_${timeStr}`;
 
             const fileName = `${safeTextInfo}_${serial4Digits}_${dateTimeCode}.mp4`;
@@ -131,7 +137,7 @@ export async function POST(req: NextRequest) {
             // บันทึกไฟล์ลงโฟลเดอร์
             fs.writeFileSync(filePath, buffer);
             
-            const dbVideoPath = `/uploads/videos/${yearStr}/${monthStr}/${fileName}`;
+            const dbVideoPath = `/uploads/videos/${yearStr}/${monthStr}/${dayStr}/${fileName}`;
             console.log(`บันทึกวิดีโอสำเร็จที่: ${filePath}`);
 
             // บันทึกข้อมูลลงตาราง TestVideo ในฐานข้อมูล
