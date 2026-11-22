@@ -20,6 +20,11 @@ interface WithdrawItemData {
   qrImageBase64?: string | null;
 }
 
+const TRANSACTION_OPTIONS = {
+  maxWait: 10000,
+  timeout: 20000,
+};
+
 async function handleWithdrawAction(formData: FormData) {
   'use server';
   
@@ -137,7 +142,7 @@ async function handleWithdrawAction(formData: FormData) {
           });
         }
       }
-    });
+    }, TRANSACTION_OPTIONS);
 
     redirect('/dashboard/inventory/boards');
   }
@@ -190,8 +195,26 @@ async function handleWithdrawAction(formData: FormData) {
     }
   }
 
+  // อัปโหลดรูปหลักฐานขึ้น Supabase นอก transaction เพื่อไม่ให้ transaction ค้างนานเกินเวลา
+  const uploadedUrlsByIndex: string[][] = [];
+  for (const item of items) {
+    const itemImageUrls: string[] = [];
+    if (purposeType === 'JOB' && validJobId) {
+      if (item.boardImageBase64) {
+        const url1 = await uploadBase64ToSupabase(item.boardImageBase64, 'board');
+        if (url1) itemImageUrls.push(url1);
+      }
+      if (item.qrImageBase64) {
+        const url2 = await uploadBase64ToSupabase(item.qrImageBase64, 'qr');
+        if (url2) itemImageUrls.push(url2);
+      }
+    }
+    uploadedUrlsByIndex.push(itemImageUrls);
+  }
+
   await prisma.$transaction(async (tx) => {
-    for (const item of items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
       const part = await tx.sparePart.findUnique({ where: { id: item.sparePartId } });
       if (!part) throw new Error('ไม่พบข้อมูลอะไหล่บางรายการ');
 
@@ -215,19 +238,8 @@ async function handleWithdrawAction(formData: FormData) {
         },
       });
 
-      // อัปโหลดและผูกรูปหลักฐานเฉพาะของรายการนี้
       if (purposeType === 'JOB' && validJobId) {
-        const itemImageUrls: string[] = [];
-
-        if (item.boardImageBase64) {
-          const url1 = await uploadBase64ToSupabase(item.boardImageBase64, 'board');
-          if (url1) itemImageUrls.push(url1);
-        }
-        if (item.qrImageBase64) {
-          const url2 = await uploadBase64ToSupabase(item.qrImageBase64, 'qr');
-          if (url2) itemImageUrls.push(url2);
-        }
-
+        const itemImageUrls = uploadedUrlsByIndex[i] || [];
         for (const url of itemImageUrls) {
           await tx.jobImage.create({
             data: {
@@ -239,7 +251,7 @@ async function handleWithdrawAction(formData: FormData) {
         }
       }
     }
-  });
+  }, TRANSACTION_OPTIONS);
 
   redirect('/dashboard/inventory/boards');
 }

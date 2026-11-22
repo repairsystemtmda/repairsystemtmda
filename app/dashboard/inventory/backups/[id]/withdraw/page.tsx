@@ -9,10 +9,15 @@ import { createClient } from '@supabase/supabase-js';
 export const dynamic = 'force-dynamic';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 const BUCKET_NAME = "repair-images";
+
+const TRANSACTION_OPTIONS = {
+  maxWait: 10000,
+  timeout: 20000,
+};
 
 interface ItemPayload {
   sparePartId: string;
@@ -75,6 +80,19 @@ export default async function BackupWithdrawPage({
       throw new Error('กรุณาเลือกรายการอะไหล่อย่างน้อย 1 รายการ');
     }
 
+    // ตรวจสอบไฟล์รูปหลักฐานครบทุกรายการก่อนเริ่มอัปโหลด
+    const preparedFiles: { image1: File; image2: File }[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const image1 = formData.get(`image1_${i}`) as File | null;
+      const image2 = formData.get(`image2_${i}`) as File | null;
+
+      if (!image1 || !image2 || image1.size === 0 || image2.size === 0) {
+        throw new Error(`กรุณาแนบรูปถ่ายหลักฐานทั้ง 2 รูป (เต็มบอร์ด และ QR Code) ในรายการที่ ${i + 1}`);
+      }
+
+      preparedFiles.push({ image1, image2 });
+    }
+
     let currentUserId: string | undefined = undefined;
     try {
       const session = await getServerSession();
@@ -131,6 +149,15 @@ export default async function BackupWithdrawPage({
     }
 
     try {
+      // อัปโหลดรูปหลักฐานทั้งหมดนอก transaction เพื่อไม่ให้ transaction ค้างนานเกินเวลา
+      const uploadedUrlsByIndex: { url1: string; url2: string }[] = [];
+      for (let i = 0; i < preparedFiles.length; i++) {
+        const { image1, image2 } = preparedFiles[i];
+        const url1 = await uploadFileToSupabase(image1, 'board');
+        const url2 = await uploadFileToSupabase(image2, 'qr');
+        uploadedUrlsByIndex.push({ url1, url2 });
+      }
+
       await prisma.$transaction(async (tx) => {
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
@@ -139,13 +166,6 @@ export default async function BackupWithdrawPage({
 
           if (sparePart.stock < item.quantity) {
             throw new Error(`อะไหล่ "${sparePart.name}" ในคลังมีไม่พอเบิก (คงเหลือ ${sparePart.stock} ชิ้น)`);
-          }
-
-          const image1 = formData.get(`image1_${i}`) as File | null;
-          const image2 = formData.get(`image2_${i}`) as File | null;
-
-          if (!image1 || !image2 || image1.size === 0 || image2.size === 0) {
-            throw new Error(`กรุณาแนบรูปถ่ายหลักฐานทั้ง 2 รูป (เต็มบอร์ด และ QR Code) ในรายการที่ ${i + 1}`);
           }
         }
 
@@ -165,8 +185,7 @@ export default async function BackupWithdrawPage({
 
         for (let i = 0; i < items.length; i++) {
           const item = items[i];
-          const image1 = formData.get(`image1_${i}`) as File;
-          const image2 = formData.get(`image2_${i}`) as File;
+          const { url1, url2 } = uploadedUrlsByIndex[i];
 
           await tx.sparePart.update({
             where: { id: item.sparePartId },
@@ -184,9 +203,6 @@ export default async function BackupWithdrawPage({
             }
           });
 
-          const url1 = await uploadFileToSupabase(image1, 'board');
-          const url2 = await uploadFileToSupabase(image2, 'qr');
-
           await tx.jobImage.createMany({
             data: [
               { jobId: targetJob.id, stockLogId: stockLog.id, url: url1, type: 'STOCK_LOG' },
@@ -194,7 +210,7 @@ export default async function BackupWithdrawPage({
             ]
           });
         }
-      });
+      }, TRANSACTION_OPTIONS);
 
       revalidatePath(`/dashboard/inventory/backups/${id}`);
       revalidatePath('/dashboard/inventory/backups');

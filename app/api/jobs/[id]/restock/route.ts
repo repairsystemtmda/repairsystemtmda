@@ -11,6 +11,11 @@ const supabase = createClient(supabaseUrl, supabaseKey);
 
 const BUCKET_NAME = "repair-images";
 
+const TRANSACTION_OPTIONS = {
+  maxWait: 10000,
+  timeout: 20000,
+};
+
 interface ItemPayload {
   sparePartId: string;
   quantity: number;
@@ -28,12 +33,12 @@ export async function POST(
       return NextResponse.json({ error: "ไม่พบรหัสใบงาน (Job ID)" }, { status: 400 });
     }
 
-    // 📌 1. ดึงข้อมูลผู้ใช้งานจาก Session
+    // 1. ดึงข้อมูลผู้ใช้งานจาก Session
     const session = await getServerSession(authOptions);
     const sessionUserId = session?.user?.id;
     const sessionUserEmail = session?.user?.email;
 
-    // 📌 2. ตรวจสอบว่ามีผู้ใช้นี้อยู่ในฐานข้อมูลจริงหรือไม่ เพื่อป้องกัน Foreign Key Violation
+    // 2. ตรวจสอบว่ามีผู้ใช้นี้อยู่ในฐานข้อมูลจริงหรือไม่ เพื่อป้องกัน Foreign Key Violation
     let validUserId: string | null = null;
     if (sessionUserId) {
       const userInDb = await prisma.user.findUnique({
@@ -78,6 +83,22 @@ export async function POST(
       return NextResponse.json({ error: "ไม่พบใบงานนี้ในระบบ" }, { status: 404 });
     }
 
+    // ตรวจสอบไฟล์รูปหลักฐานครบทุกรายการก่อนเริ่มอัปโหลด
+    const preparedFiles: { image1: File; image2: File }[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const image1 = formData.get(`image1_${i}`) as File | null;
+      const image2 = formData.get(`image2_${i}`) as File | null;
+
+      if (!image1 || !image2 || image1.size === 0 || image2.size === 0) {
+        return NextResponse.json(
+          { error: `กรุณาแนบรูปถ่ายหลักฐานทั้ง 2 รูปในรายการที่ ${i + 1}` },
+          { status: 400 }
+        );
+      }
+
+      preparedFiles.push({ image1, image2 });
+    }
+
     // ฟังก์ชันช่วยอัปโหลดไฟล์ขึ้น Supabase Storage
     const uploadToSupabase = async (file: File, prefix: string) => {
       const bytes = await file.arrayBuffer();
@@ -96,13 +117,21 @@ export async function POST(
         throw new Error(`ไม่สามารถอัปโหลดรูปภาพได้: ${error.message}`);
       }
 
-      // ดึง Public URL ของรูปที่อัปโหลด
       const { data: publicUrlData } = supabase.storage
         .from(BUCKET_NAME)
         .getPublicUrl(filePath);
 
       return publicUrlData.publicUrl;
     };
+
+    // อัปโหลดรูปหลักฐานทั้งหมดนอก transaction เพื่อไม่ให้ transaction ค้างนานเกินเวลา
+    const uploadedImagesByIndex: { image1Path: string; image2Path: string }[] = [];
+    for (let i = 0; i < preparedFiles.length; i++) {
+      const { image1, image2 } = preparedFiles[i];
+      const image1Path = await uploadToSupabase(image1, `${i}-1`);
+      const image2Path = await uploadToSupabase(image2, `${i}-2`);
+      uploadedImagesByIndex.push({ image1Path, image2Path });
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       for (let i = 0; i < items.length; i++) {
@@ -112,18 +141,10 @@ export async function POST(
         });
 
         if (!part || part.stock < item.quantity) {
-          throw new Error(`อะไหล่ ${part?.name || ""} ในคลังไม่เพียงพอสำหรับตัดสต็อก (คงเหลือ ${part?.stock || 0} ชิ้น)`);
+          throw new Error(
+            `อะไหล่ ${part?.name || ""} ในคลังไม่เพียงพอสำหรับตัดสต็อก (คงเหลือ ${part?.stock || 0} ชิ้น)`
+          );
         }
-
-        const image1 = formData.get(`image1_${i}`) as File | null;
-        const image2 = formData.get(`image2_${i}`) as File | null;
-
-        if (!image1 || !image2 || image1.size === 0 || image2.size === 0) {
-          throw new Error(`กรุณาแนบรูปถ่ายหลักฐานทั้ง 2 รูปในรายการที่ ${i + 1}`);
-        }
-
-        const image1Path = await uploadToSupabase(image1, `${i}-1`);
-        const image2Path = await uploadToSupabase(image2, `${i}-2`);
 
         await tx.sparePart.update({
           where: { id: item.sparePartId },
@@ -143,6 +164,7 @@ export async function POST(
         });
 
         // 2. บันทึก URL รูปภาพลงตาราง JobImage
+        const { image1Path, image2Path } = uploadedImagesByIndex[i];
         if (image1Path) {
           await tx.jobImage.create({
             data: {
@@ -175,14 +197,13 @@ export async function POST(
       });
 
       return updatedJob;
-    });
+    }, TRANSACTION_OPTIONS);
 
     return NextResponse.json({
       success: true,
       message: "เบิกอะไหล่และบันทึกข้อมูลเรียบร้อยแล้ว",
       data: result,
     });
-
   } catch (error: any) {
     console.error("Error in restock API:", error);
     return NextResponse.json(

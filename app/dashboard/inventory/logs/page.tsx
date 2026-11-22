@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
-import { ArrowLeft, History, Package, Image as ImageIcon, Search, X, ChevronLeft, ChevronRight, User } from 'lucide-react';
+import { ArrowLeft, History, Package, Image as ImageIcon, Search, X, User } from 'lucide-react';
+import LogsPagination from './LogsPagination';
 
 interface SearchParams {
   search?: string;
@@ -73,7 +74,8 @@ export default async function InventoryLogsPage({
 
   const totalItems = filteredLogs.length;
   const totalPages = Math.ceil(totalItems / limit) || 1;
-  const paginatedLogs = filteredLogs.slice((page - 1) * limit, page * limit);
+  const safePage = Math.min(Math.max(page, 1), totalPages);
+  const paginatedLogs = filteredLogs.slice((safePage - 1) * limit, safePage * limit);
 
   const getTypeText = (log: any) => {
     const t = (log.type || '').toUpperCase();
@@ -375,41 +377,13 @@ export default async function InventoryLogsPage({
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="text-xs font-extrabold text-gray-700">
-                แสดงหน้า <strong className="text-gray-900 font-black">{page}</strong> จากทั้งหมด <strong className="text-gray-900 font-black">{totalPages}</strong> หน้า (พบรายการทั้งหมด {totalItems} รายการ)
-              </div>
-              
-              <div className="flex items-center gap-1.5">
-                <Link
-                  href={`/dashboard/inventory/logs?search=${searchQuery}&type=${selectedType}&page=${Math.max(page - 1, 1)}`}
-                  className={`px-3.5 py-2 bg-white border border-gray-200 rounded-xl text-xs font-extrabold text-gray-800 hover:bg-gray-100 transition flex items-center gap-1 shadow-xs no-underline ${page <= 1 ? 'pointer-events-none opacity-40' : ''}`}
-                >
-                  <ChevronLeft className="w-4 h-4 font-bold" /> ก่อนหน้า
-                </Link>
-
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
-                  <Link
-                    key={pageNum}
-                    href={`/dashboard/inventory/logs?search=${searchQuery}&type=${selectedType}&page=${pageNum}`}
-                    className={`w-9 h-9 flex items-center justify-center rounded-xl text-xs font-black transition no-underline ${
-                      page === pageNum
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
-                    }`}
-                  >
-                    {pageNum}
-                  </Link>
-                ))}
-                
-                <Link
-                  href={`/dashboard/inventory/logs?search=${searchQuery}&type=${selectedType}&page=${Math.min(page + 1, totalPages)}`}
-                  className={`px-3.5 py-2 bg-white border border-gray-200 rounded-xl text-xs font-extrabold text-gray-800 hover:bg-gray-100 transition flex items-center gap-1 shadow-xs no-underline ${page >= totalPages ? 'pointer-events-none opacity-40' : ''}`}
-                >
-                  ถัดไป <ChevronRight className="w-4 h-4 font-bold" />
-                </Link>
-              </div>
-            </div>
+            <LogsPagination
+              page={safePage}
+              totalPages={totalPages}
+              totalItems={totalItems}
+              searchQuery={searchQuery}
+              selectedType={selectedType}
+            />
           </>
         ) : (
           <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-12 text-center space-y-3">
