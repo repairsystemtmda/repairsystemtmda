@@ -33,12 +33,33 @@ export default function JobImagesSection({
   const safeImages = rawImages.map((img, index) => ({
     id: img?.id || `img-${index}`,
     url: parseImageUrl(img),
-    type: img?.type ? String(img.type).toUpperCase().trim() : ''
+    type: img?.type ? String(img.type).toUpperCase().trim() : '',
+    stockLogId: img?.stockLogId || null,
+    isNameplateFlag: img?.isNameplate === true,
   })).filter(item => item.url !== '');
 
-  // จัดระเบียบตายตัว: รูปแรกเป็นเนมเพลท รูปที่เหลือเป็นสภาพเครื่อง
-  let nameplateImages = safeImages.length > 0 ? [safeImages[0]] : [];
-  let generalImages = safeImages.length > 1 ? safeImages.slice(1) : [];
+  // คัดแยกรูปเนมเพลทจาก type เป็นหลัก และสำรองรูปแรกเฉพาะกรณีข้อมูลเก่าไม่มี type ระบุ
+  const nonStockImages = safeImages.filter((img) => !img.stockLogId);
+
+  const explicitNameplateImages = nonStockImages.filter((img) =>
+    img.isNameplateFlag ||
+    img.type.includes('NAMEPLATE') ||
+    img.type.includes('SERIAL')
+  );
+
+  const nameplateImages =
+    explicitNameplateImages.length > 0
+      ? explicitNameplateImages
+      : nonStockImages.length > 0 && !nonStockImages.some((img) => img.type !== '')
+      ? [nonStockImages[0]]
+      : [];
+
+  const nameplateIds = new Set(nameplateImages.map((img) => img.id));
+  const nameplateUrls = new Set(nameplateImages.map((img) => img.url));
+
+  const generalImages = nonStockImages.filter(
+    (img) => !nameplateIds.has(img.id) && !nameplateUrls.has(img.url)
+  );
 
   // รวบรวมรูปภาพทั้งหมดสำหรับ Lightbox (กดดูรูปใหญ่)
   const allImages: { id: string; url: string; label: string }[] = [

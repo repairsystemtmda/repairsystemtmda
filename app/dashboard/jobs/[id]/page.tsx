@@ -284,6 +284,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
     const hasWifiDongle = formData.get('hasWifiDongle') === 'on' || formData.get('hasWifiDongle') === 'true' || formData.get('hasWifiDongle') === 'yes';
 
     const deletedImageIdsJson = formData.get('deletedImageIds') as string;
+    const uploadedNameplateUrl = String(formData.get('uploadedNameplateUrl') || '').trim();
+    const uploadedImagesJson = String(formData.get('uploadedImagesJson') || '').trim();
 
     try {
       const currentJob = await prisma.job.findUnique({
@@ -408,6 +410,45 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         }
       }
 
+      if (uploadedNameplateUrl) {
+        await prisma.jobImage.deleteMany({
+          where: {
+            jobId: jobId,
+            type: { in: ['NAMEPLATE', 'nameplate'] },
+          },
+        });
+
+        await prisma.jobImage.create({
+          data: {
+            url: uploadedNameplateUrl,
+            type: 'NAMEPLATE',
+            jobId: jobId,
+          },
+        });
+      }
+
+      if (uploadedImagesJson) {
+        try {
+          const parsedImgs: Array<{ url: string; type?: string; stockLogId?: string | null }> = JSON.parse(uploadedImagesJson);
+          if (Array.isArray(parsedImgs)) {
+            for (const item of parsedImgs) {
+              if (item?.url) {
+                await prisma.jobImage.create({
+                  data: {
+                    url: item.url,
+                    type: item.type || 'OTHER',
+                    jobId: jobId,
+                    stockLogId: item.stockLogId || null,
+                  },
+                });
+              }
+            }
+          }
+        } catch (e) {
+          console.error('Failed to parse uploadedImagesJson:', e);
+        }
+      }
+
       const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
       const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
       const supabase = createClient(supabaseUrl, supabaseKey);
@@ -441,7 +482,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
       };
 
       const nameplateFile = formData.get('nameplateImages') as File;
-      if (nameplateFile && nameplateFile instanceof File && nameplateFile.size > 0) {
+      if (!uploadedNameplateUrl && nameplateFile && nameplateFile instanceof File && nameplateFile.size > 0) {
         const url = await saveFileAndGetUrl(nameplateFile, 'nameplate');
         if (url) {
           await prisma.jobImage.deleteMany({
@@ -461,39 +502,41 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         }
       }
 
-      for (const [key, value] of formData.entries()) {
-        if (value instanceof File && value.size > 0) {
-          if (key.includes('nameplateImages') || key.toLowerCase().includes('nameplate')) {
-            continue;
-          }
+      if (!uploadedImagesJson) {
+        for (const [key, value] of formData.entries()) {
+          if (value instanceof File && value.size > 0) {
+            if (key.includes('nameplateImages') || key.toLowerCase().includes('nameplate')) {
+              continue;
+            }
 
-          let imageType = 'OTHER';
-          let stockLogId: string | null = null;
-          let prefix = 'other';
+            let imageType = 'OTHER';
+            let stockLogId: string | null = null;
+            let prefix = 'other';
 
-          if (key.includes('otherImages')) {
-            imageType = 'OTHER';
-            prefix = 'other';
-          } else if (key.includes('fullBoardImages_')) {
-            imageType = 'FULL_BOARD';
-            stockLogId = key.replace('fullBoardImages_', '');
-            prefix = 'full-board';
-          } else if (key.includes('qrCodeImages_')) {
-            imageType = 'QR_CODE';
-            stockLogId = key.replace('qrCodeImages_', '');
-            prefix = 'qr-code';
-          }
+            if (key.includes('otherImages')) {
+              imageType = 'OTHER';
+              prefix = 'other';
+            } else if (key.includes('fullBoardImages_')) {
+              imageType = 'FULL_BOARD';
+              stockLogId = key.replace('fullBoardImages_', '');
+              prefix = 'full-board';
+            } else if (key.includes('qrCodeImages_')) {
+              imageType = 'QR_CODE';
+              stockLogId = key.replace('qrCodeImages_', '');
+              prefix = 'qr-code';
+            }
 
-          const url = await saveFileAndGetUrl(value, prefix);
-          if (url) {
-            await prisma.jobImage.create({
-              data: {
-                url,
-                type: imageType,
-                jobId: jobId,
-                stockLogId: stockLogId,
-              },
-            });
+            const url = await saveFileAndGetUrl(value, prefix);
+            if (url) {
+              await prisma.jobImage.create({
+                data: {
+                  url,
+                  type: imageType,
+                  jobId: jobId,
+                  stockLogId: stockLogId,
+                },
+              });
+            }
           }
         }
       }

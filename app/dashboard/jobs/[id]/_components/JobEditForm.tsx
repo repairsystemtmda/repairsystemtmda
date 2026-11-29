@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import { 
   Edit3, 
   CheckCircle2, 
@@ -52,12 +53,104 @@ const FIXED_CATEGORIES = [
   'อินเวอร์เตอร์ปั๊มน้ำ'
 ];
 
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+const compressImage = (file: File, maxWidth = 800, maxHeight = 800, quality = 0.7): Promise<File> => {
+  return new Promise((resolve) => {
+    if (!file || !file.type.startsWith('image/')) {
+      resolve(file);
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.readAsDataURL(file);
+    reader.onload = (event) => {
+      const img = new Image();
+      img.src = event.target?.result as string;
+      img.onload = () => {
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxWidth || height > maxHeight) {
+          const ratio = Math.min(maxWidth / width, maxHeight / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(file);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+
+        canvas.toBlob(
+          (blob) => {
+            if (blob) {
+              const compressedFile = new File([blob], file.name.replace(/\.[^/.]+$/, '.jpg'), {
+                type: 'image/jpeg',
+                lastModified: Date.now(),
+              });
+              resolve(compressedFile);
+            } else {
+              resolve(file);
+            }
+          },
+          'image/jpeg',
+          quality
+        );
+      };
+      img.onerror = () => resolve(file);
+    };
+    reader.onerror = () => resolve(file);
+  });
+};
+
+const uploadCompressedImageToSupabase = async (file: File, jobId: string, prefix: string): Promise<string> => {
+  const compressed = await compressImage(file);
+  const safeName = (compressed.name || 'image.jpg').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+  const filePath = `repairs/jobs/${jobId}/${prefix}-${uniqueSuffix}-${safeName}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('repair-images')
+    .upload(filePath, compressed, {
+      contentType: compressed.type || 'image/jpeg',
+      upsert: false,
+    });
+
+  if (uploadError) {
+    throw uploadError;
+  }
+
+  const { data: publicUrlData } = supabase.storage
+    .from('repair-images')
+    .getPublicUrl(filePath);
+
+  return publicUrlData?.publicUrl || '';
+};
+
 export default function JobEditForm({ job, brands, categories = [], backupDevices, statusLabels = {}, updateJobAction }: any) {
   const [isEditing, setIsEditing] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState(job.status);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const bypassClientUploadRef = useRef(false);
+  const [nameplateFileState, setNameplateFileState] = useState<File | null>(null);
+  const [otherFilesState, setOtherFilesState] = useState<File[]>([]);
+  const [stockLogFilesState, setStockLogFilesState] = useState<{
+    [key: string]: { file: File; type: string; stockLogId: string | null; prefix: string };
+  }>({});
+  const [uploadedNameplateUrlValue, setUploadedNameplateUrlValue] = useState('');
+  const [uploadedImagesJsonValue, setUploadedImagesJsonValue] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     const finishedStatuses = [
       'COMPLETED', 
       'COMPLETED_BY_DEYE',
@@ -76,7 +169,74 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
       return;
     }
 
+    if (bypassClientUploadRef.current) {
+      bypassClientUploadRef.current = false;
+      setIsSubmitting(true);
+      return;
+    }
+
+    const stockEntries = Object.values(stockLogFilesState).filter((item) => item && item.file);
+    const hasPendingUploads = Boolean(nameplateFileState) || otherFilesState.length > 0 || stockEntries.length > 0;
+
+    if (!hasPendingUploads) {
+      setIsSubmitting(true);
+      return;
+    }
+
+    e.preventDefault();
     setIsSubmitting(true);
+
+    try {
+      let nextNameplateUrl = '';
+      if (nameplateFileState) {
+        nextNameplateUrl = await uploadCompressedImageToSupabase(nameplateFileState, job.id, 'nameplate');
+      }
+
+      const uploadedExtraList: Array<{ url: string; type: string; stockLogId: string | null }> = [];
+
+      for (const file of otherFilesState) {
+        const url = await uploadCompressedImageToSupabase(file, job.id, 'other');
+        if (url) {
+          uploadedExtraList.push({ url, type: 'OTHER', stockLogId: null });
+        }
+      }
+
+      for (const item of stockEntries) {
+        const url = await uploadCompressedImageToSupabase(item.file, job.id, item.prefix);
+        if (url) {
+          uploadedExtraList.push({
+            url,
+            type: item.type,
+            stockLogId: item.stockLogId,
+          });
+        }
+      }
+
+      const nextImagesJson = uploadedExtraList.length > 0 ? JSON.stringify(uploadedExtraList) : '';
+
+      setUploadedNameplateUrlValue(nextNameplateUrl);
+      setUploadedImagesJsonValue(nextImagesJson);
+
+      if (formRef.current) {
+        const nameplateInput = formRef.current.querySelector('input[name="uploadedNameplateUrl"]') as HTMLInputElement | null;
+        const imagesJsonInput = formRef.current.querySelector('input[name="uploadedImagesJson"]') as HTMLInputElement | null;
+        if (nameplateInput) nameplateInput.value = nextNameplateUrl;
+        if (imagesJsonInput) imagesJsonInput.value = nextImagesJson;
+
+        // ล้างไฟล์ใน input file เพื่อไม่ให้ส่งไฟล์ก้อนใหญ่ซ้ำไปใน FormData
+        const fileInputs = formRef.current.querySelectorAll('input[type="file"]');
+        fileInputs.forEach((input) => {
+          (input as HTMLInputElement).value = '';
+        });
+
+        bypassClientUploadRef.current = true;
+        formRef.current.requestSubmit();
+      }
+    } catch (err) {
+      console.error('Failed to compress/upload images on client:', err);
+      setIsSubmitting(false);
+      alert('เกิดข้อผิดพลาดในการย่อหรืออัปโหลดรูปภาพ กรุณาลองใหม่อีกครั้งครับ');
+    }
   };
 
   const [hasBox, setHasBox] = useState(job.hasBox ?? false);
@@ -93,6 +253,11 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     setWifiDongleSn(job.wifiDongleSn || '');
     setSelectedCategory(job.category || '');
     setSelectedBrandId(job.brandId || '');
+    setNameplateFileState(null);
+    setOtherFilesState([]);
+    setStockLogFilesState({});
+    setUploadedNameplateUrlValue('');
+    setUploadedImagesJsonValue('');
     setIsSubmitting(false);
   }, [job.status, job.hasBox, job.hasWifiDongle, job.wifiDongleSn, job.category, job.brandId]);
 
@@ -127,22 +292,26 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
   const handleNameplateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setNameplateFileState(file);
       setNewNameplatePreview(URL.createObjectURL(file));
     }
   };
 
   const handleRemoveNewNameplate = () => {
+    setNameplateFileState(null);
     setNewNameplatePreview(null);
   };
 
   const handleOtherChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const filesArray = Array.from(e.target.files);
+      setOtherFilesState((prev) => [...prev, ...filesArray]);
       setNewOtherPreviews((prev) => [...prev, ...filesArray.map(f => URL.createObjectURL(f))]);
     }
   };
 
   const handleRemoveNewOther = (index: number) => {
+    setOtherFilesState((prev) => prev.filter((_, i) => i !== index));
     setNewOtherPreviews((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -178,14 +347,12 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     return !isInStockLog;
   });
 
-  // กรองเฉพาะรูปที่เป็นเนมเพลทจริงๆ
   const explicitNameplate = nonStockImages.filter((img: any) => {
     const t = (img.type || '').toLowerCase();
     const c = (img.category || '').toLowerCase();
     return t.includes('nameplate') || c.includes('nameplate') || img.isNameplate === true || t.includes('serial') || c.includes('serial');
   });
 
-  // ป้องกันกรณีข้อมูลเก่าไม่มี type ให้เช็คว่าเป็นรูปแรกสุดเฉพาะตอนไม่มี explicit type และไม่มีรูปอื่นปน หรือใช้เงื่อนไขตรงตามฐานข้อมูล
   const finalNameplateImages = explicitNameplate.length > 0 
     ? explicitNameplate 
     : (nonStockImages.length > 0 && !nonStockImages.some((img: any) => img.type && img.type.trim() !== '')) 
@@ -373,6 +540,11 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                 setSelectedCategory(job.category || '');
                 setSelectedBrandId(job.brandId || '');
                 setDeletedImageIds([]);
+                setNameplateFileState(null);
+                setOtherFilesState([]);
+                setStockLogFilesState({});
+                setUploadedNameplateUrlValue('');
+                setUploadedImagesJsonValue('');
                 setNewNameplatePreview(null);
                 setNewOtherPreviews([]);
                 setNewStockLogPreviews({});
@@ -386,6 +558,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
       </div>
 
       <form 
+        ref={formRef}
         id="job-edit-form" 
         onSubmit={handleSubmit} 
         action={updateJobAction} 
@@ -393,6 +566,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
       >
         <input type="hidden" name="jobId" value={job.id} />
         <input type="hidden" name="deletedImageIds" value={JSON.stringify(deletedImageIds)} />
+        <input type="hidden" name="uploadedNameplateUrl" value={uploadedNameplateUrlValue} />
+        <input type="hidden" name="uploadedImagesJson" value={uploadedImagesJsonValue} />
 
         <div className="md:col-span-1 lg:col-span-2 w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
@@ -762,6 +937,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
               <div className="space-y-6">
                 {sparePartLogs.map((log: any, index: number) => {
                   const logKey = log.id || `log-${index}`;
+                  const targetStockLogId = log.id || null;
                   const logImages = log.images ? log.images.filter((img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== '') : [];
                   const fullBoardOldImg = logImages[0]; 
                   const qrCodeOldImg = logImages[1];    
@@ -822,7 +998,20 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                           {fullBoardPreview && (
                             <div className="relative rounded-lg overflow-hidden border border-blue-400 bg-white">
                               <img src={fullBoardPreview} alt="Preview Full" className="w-full h-32 object-cover" />
-                              <button type="button" onClick={() => setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: '' }))} className="absolute top-1 right-1 bg-red-600 text-white px-2 py-1 rounded text-xs cursor-pointer">ยกเลิก</button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: '' }));
+                                  setStockLogFilesState(prev => {
+                                    const next = { ...prev };
+                                    delete next[`${logKey}_full`];
+                                    return next;
+                                  });
+                                }}
+                                className="absolute top-1 right-1 bg-red-600 text-white px-2 py-1 rounded text-xs cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
                             </div>
                           )}
 
@@ -839,6 +1028,15 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                   const file = e.target.files?.[0];
                                   if (file) {
                                     setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: URL.createObjectURL(file) }));
+                                    setStockLogFilesState(prev => ({
+                                      ...prev,
+                                      [`${logKey}_full`]: {
+                                        file,
+                                        type: 'FULL_BOARD',
+                                        stockLogId: targetStockLogId,
+                                        prefix: 'full-board',
+                                      },
+                                    }));
                                   }
                                 }}
                                 className="hidden" 
@@ -862,6 +1060,15 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                     const file = e.target.files?.[0];
                                     if (file) {
                                       setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: URL.createObjectURL(file) }));
+                                      setStockLogFilesState(prev => ({
+                                        ...prev,
+                                        [`${logKey}_full`]: {
+                                          file,
+                                          type: 'FULL_BOARD',
+                                          stockLogId: targetStockLogId,
+                                          prefix: 'full-board',
+                                        },
+                                      }));
                                     }
                                   }}
                                   className="hidden" 
@@ -890,7 +1097,20 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                           {qrCodePreview && (
                             <div className="relative rounded-lg overflow-hidden border border-blue-400 bg-white">
                               <img src={qrCodePreview} alt="Preview QR" className="w-full h-32 object-cover" />
-                              <button type="button" onClick={() => setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: '' }))} className="absolute top-1 right-1 bg-red-600 text-white px-2 py-1 rounded text-xs cursor-pointer">ยกเลิก</button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: '' }));
+                                  setStockLogFilesState(prev => {
+                                    const next = { ...prev };
+                                    delete next[`${logKey}_qr`];
+                                    return next;
+                                  });
+                                }}
+                                className="absolute top-1 right-1 bg-red-600 text-white px-2 py-1 rounded text-xs cursor-pointer"
+                              >
+                                ยกเลิก
+                              </button>
                             </div>
                           )}
 
@@ -907,6 +1127,15 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                   const file = e.target.files?.[0];
                                   if (file) {
                                     setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: URL.createObjectURL(file) }));
+                                    setStockLogFilesState(prev => ({
+                                      ...prev,
+                                      [`${logKey}_qr`]: {
+                                        file,
+                                        type: 'QR_CODE',
+                                        stockLogId: targetStockLogId,
+                                        prefix: 'qr-code',
+                                      },
+                                    }));
                                   }
                                 }}
                                 className="hidden" 
@@ -930,6 +1159,15 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                     const file = e.target.files?.[0];
                                     if (file) {
                                       setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: URL.createObjectURL(file) }));
+                                      setStockLogFilesState(prev => ({
+                                        ...prev,
+                                        [`${logKey}_qr`]: {
+                                          file,
+                                          type: 'QR_CODE',
+                                          stockLogId: targetStockLogId,
+                                          prefix: 'qr-code',
+                                        },
+                                      }));
                                     }
                                   }}
                                   className="hidden" 
