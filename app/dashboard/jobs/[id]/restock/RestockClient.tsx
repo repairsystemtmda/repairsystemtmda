@@ -40,11 +40,13 @@ interface RestockItem {
 export default function RestockJobClient({ params, job, spareParts = [] }: RestockClientProps) {
   const router = useRouter();
   const urlParams = useParams();
-  
+
   const jobId = job?.id || params?.id || (urlParams?.id as string);
   const customerName = job?.customerName || job?.customer?.name || 'ไม่ระบุชื่อลูกค้า';
 
   const [loading, setLoading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [loadingText, setLoadingText] = useState('กำลังเตรียมข้อมูล...');
   const [errorMsg, setErrorMsg] = useState('');
   const [warningModalMsg, setWarningModalMsg] = useState<string | null>(null);
 
@@ -102,7 +104,7 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
           const targetName = type === 'image1' ? 'รูปที่ 1 (เต็มบอร์ด)' : 'รูปที่ 2 (QR Code / S/N)';
           const msg = `${targetName} ของรายการที่ ${itemIndex + 1} เป็น "แนวตั้งหรือจัตุรัส" กรุณาหมุนโทรศัพท์และถ่ายภาพใน "แนวนอน" เท่านั้นครับ`;
           setWarningModalMsg(msg);
-          
+
           const newItems = [...restockItems];
           if (type === 'image1') {
             newItems[itemIndex].image1File = null;
@@ -131,7 +133,7 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    
+
     if (!jobId) {
       setErrorMsg('ไม่พบรหัสใบงาน (Job ID) กรุณาลองรีเฟรชหน้าใหม่อีกครั้ง');
       return;
@@ -150,6 +152,8 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
     }
 
     setLoading(true);
+    setUploadProgress(15);
+    setLoadingText('กำลังเตรียมข้อมูลและรูปภาพหลักฐาน...');
     setErrorMsg('');
 
     const formElement = event.currentTarget;
@@ -171,10 +175,16 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
     formData.set('itemsJson', JSON.stringify(payloadItems));
 
     try {
+      setUploadProgress(40);
+      setLoadingText(`กำลังอัปโหลดรูปภาพหลักฐาน (${restockItems.length * 2} รูป) และส่งข้อมูล...`);
+
       const response = await fetch(`/api/jobs/${jobId}/restock`, {
         method: 'POST',
         body: formData,
       });
+
+      setUploadProgress(80);
+      setLoadingText('กำลังบันทึกข้อมูลการเบิกอะไหล่เข้าสู่ระบบ...');
 
       const contentType = response.headers.get('content-type');
       let resultData: any = {};
@@ -186,17 +196,51 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
         throw new Error(resultData.error || `เกิดข้อผิดพลาดในการบันทึกข้อมูล (Status: ${response.status})`);
       }
 
+      setUploadProgress(100);
+      setLoadingText('บันทึกสำเร็จ กำลังพาท่านกลับหน้าใบงาน...');
+
       window.location.href = `/dashboard/jobs/${jobId}?success=true`;
     } catch (err: any) {
       console.error(err);
       setErrorMsg(err.message || 'เกิดข้อผิดพลาดที่ไม่สามารถระบุได้ กรุณาลองใหม่อีกครั้ง');
       setLoading(false);
+      setUploadProgress(0);
     }
   }
 
   return (
     <div className="p-4 sm:p-6 max-w-3xl mx-auto space-y-6 pb-24">
-      
+
+      {loading && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-gray-100 p-6 sm:p-8 w-full max-w-md text-center space-y-5">
+            <div className="relative w-16 h-16 mx-auto flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full border-4 border-blue-100"></div>
+              <div className="absolute inset-0 rounded-full border-4 border-blue-600 border-t-transparent animate-spin"></div>
+              <Loader2 className="w-6 h-6 text-blue-600 animate-pulse" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-base sm:text-lg font-bold text-gray-900">{loadingText}</h3>
+              <p className="text-xs sm:text-sm text-gray-500">กรุณารอสักครู่ ระบบกำลังอัปโหลดรูปภาพและบันทึกข้อมูล</p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex justify-between items-center text-xs font-bold">
+                <span className="text-blue-600">สถานะการทำงาน</span>
+                <span className="text-gray-900">{uploadProgress}%</span>
+              </div>
+              <div className="w-full bg-gray-100 rounded-full h-3.5 overflow-hidden p-0.5 border border-gray-200">
+                <div
+                  className="bg-blue-600 h-full rounded-full transition-all duration-300 ease-out"
+                  style={{ width: `${uploadProgress}%` }}
+                ></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {warningModalMsg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl border border-gray-100 p-6 text-center space-y-4">
@@ -242,7 +286,7 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
 
       <div className="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200">
         <form onSubmit={handleSubmit} className="space-y-6">
-          
+
           {/* ส่วนรายการอะไหล่ (เพิ่มหลายรายการได้ พร้อมรูปประจำแถว) */}
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -257,7 +301,7 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
 
               return (
                 <div key={index} className="bg-gray-50/90 p-4 rounded-2xl border-2 border-gray-200 space-y-4 shadow-xs">
-                  
+
                   <div className="flex items-center justify-between border-b pb-2">
                     <span className="text-xs font-black text-gray-700 bg-gray-200 px-2.5 py-1 rounded-lg">
                       รายการที่ {index + 1}
@@ -276,7 +320,7 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
                   </div>
 
                   <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-                    <div 
+                    <div
                       onClick={() => {
                         setActiveItemIndex(index);
                         setErrorMsg('');
@@ -306,12 +350,12 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
                   {/* ช่องถ่ายรูปหลักฐานแยกตามรายการ */}
                   <div className="space-y-2 pt-2 border-t border-gray-200">
                     <label className="block text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                      <ImageIcon className="w-4 h-4 text-blue-600 shrink-0" /> 
+                      <ImageIcon className="w-4 h-4 text-blue-600 shrink-0" />
                       รูปถ่ายหลักฐานประจำรายการที่ {index + 1} <span className="text-red-500">(บังคับอัปโหลดทั้ง 2 ไฟล์ แนวนอน)</span>
                     </label>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      
+
                       {/* รูปที่ 1 */}
                       <div className={`relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl transition overflow-hidden min-h-[150px] bg-white ${item.image1Preview ? 'border-amber-500 p-1' : 'border-gray-300 hover:border-amber-500 p-3'}`}>
                         {item.image1Preview ? (
@@ -390,7 +434,7 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
             {isOpenModal && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
                 <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-gray-100 flex flex-col max-h-[85vh] overflow-hidden">
-                  
+
                   <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
                     <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
                       <Search className="w-5 h-5 text-amber-500" /> ค้นหาและเลือกอะไหล่
@@ -440,8 +484,8 @@ export default function RestockJobClient({ params, job, spareParts = [] }: Resto
                               }
                             }}
                             className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 bg-white shadow-xs ${
-                              isOutOfStock 
-                                ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-200' 
+                              isOutOfStock
+                                ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-200'
                                 : 'border-gray-200 hover:border-amber-400 hover:shadow-md cursor-pointer'
                             }`}
                           >

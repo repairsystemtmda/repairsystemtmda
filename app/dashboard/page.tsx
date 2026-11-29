@@ -351,7 +351,15 @@ export default async function Page({
     cutoffDate.setFullYear(cutoffDate.getFullYear() - 1);
   }
 
-  const sparePartUsage: { [key: string]: { name: string; boardModelCode: string; category: string; compatibleModel: string; count: number } } = {};
+  const sparePartUsage: {
+    [key: string]: {
+      name: string;
+      boardModelCode: string;
+      category: string;
+      compatibleModel: string;
+      count: number;
+    };
+  } = {};
   const technicianStats: { [key: string]: { partsCompleted: number; completedJobs: number; importantActions: number } } = {};
 
   const getOrCreateTech = (name: string) => {
@@ -365,29 +373,53 @@ export default async function Page({
     const logDate = new Date(log.createdAt);
     if (period !== 'all' && logDate < cutoffDate) return;
 
-    const techName = log.user?.name || log.technicianName || log.userName;
-    const logType = (log.type || '').toUpperCase();
-    
-    const isWithdraw = logType.includes('WITHDRAW') || logType.includes('OUT') || logType.includes('USE') || logType.includes('DEDUCT') || log.change < 0;
-    const isRestock = logType.includes('RESTOCK') || logType.includes('IN') || logType.includes('REGISTER');
+    const techName = log.user?.name || log.user?.username || log.technicianName || log.userName;
+    const logType = String(log.type || '').trim().toUpperCase();
+    const note = String(log.note || '').trim().toLowerCase();
+    const qtyNum = Number(log.quantity ?? log.change ?? 0);
 
-    if (isWithdraw && !isRestock) {
+    const isNonWithdraw =
+      logType === 'IMPORT' ||
+      logType === 'RESTOCK' ||
+      logType === 'ADD' ||
+      logType === 'STOCK_IN' ||
+      logType === 'RETURN' ||
+      logType === 'REGISTER' ||
+      logType === 'BOARD_REGISTER' ||
+      logType.includes('ADJUST') ||
+      note.includes('คืนอะไหล่') ||
+      note.includes('คืนเข้าคลัง') ||
+      note.includes('เติมสต็อก') ||
+      note.includes('admin ปรับสต็อก') ||
+      note.includes('[admin');
+
+    const isWithdraw =
+      !isNonWithdraw &&
+      (logType === 'USE_FOR_REPAIR' ||
+        logType === 'REPAIR_DEDUCT' ||
+        logType === 'GENERAL_WITHDRAW' ||
+        logType.includes('WITHDRAW') ||
+        qtyNum < 0);
+
+    if (isWithdraw) {
+      const usedQty = Math.abs(qtyNum) || 1;
+
       if (techName && techName !== 'ช่างทั่วไป') {
         const stats = getOrCreateTech(techName);
-        stats.partsCompleted += Math.abs(log.quantity || 1);
+        stats.partsCompleted += usedQty;
       }
 
       if (log.sparePart) {
-        const id = log.sparePartId;
-        const name = log.sparePart.name;
-        const boardModelCode = log.sparePart.boardModelCode || '-';
+        const id = String(log.sparePartId || log.sparePart.id || log.sparePart.boardModelCode || log.sparePart.name);
+        const name = log.sparePart.name || '-';
+        const boardModelCode = log.sparePart.boardModelCode || log.sparePart.code || '-';
         const category = log.sparePart.category || '-';
         const compatibleModel = log.sparePart.compatibleModel || log.sparePart.model || '-';
 
         if (!sparePartUsage[id]) {
           sparePartUsage[id] = { name, boardModelCode, category, compatibleModel, count: 0 };
         }
-        sparePartUsage[id].count += Math.abs(log.quantity || 1);
+        sparePartUsage[id].count += usedQty;
       }
     }
   });

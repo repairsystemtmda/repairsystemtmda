@@ -27,6 +27,19 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const CLOSED_JOB_STATUSES = [
+  'SWAPPED_PERMANENT',
+  'RETURNED_CUSTOMER_PICKUP',
+  'RETURNED_SHIPPED',
+  'RETURN_BACKUP_AND_DELIVER',
+  'CANCELLED',
+];
+
+function isInternalMaintenanceLabel(value?: string | null) {
+  if (!value) return false;
+  return /ซ่อมบำรุงในคลัง|ซ่อมเครื่องสำรอง/i.test(String(value));
+}
+
 export default async function BackupInvertersPage({
   searchParams,
 }: {
@@ -159,6 +172,16 @@ export default async function BackupInvertersPage({
               { model: { contains: query } },
               { customerName: { contains: query } },
               { phone: { contains: query } },
+              {
+                jobs: {
+                  some: {
+                    OR: [
+                      { customerName: { contains: query } },
+                      { phone: { contains: query } },
+                    ],
+                  },
+                },
+              },
             ],
           }
         : {},
@@ -174,6 +197,10 @@ export default async function BackupInvertersPage({
       include: {
         brand: true,
         user: true,
+        jobs: {
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
       },
       orderBy: { createdAt: 'desc' },
       skip: skip,
@@ -282,6 +309,41 @@ export default async function BackupInvertersPage({
     return cat;
   };
 
+  const resolveCustomerInfo = (item: any) => {
+    const statusUpper = item.status?.toUpperCase() || '';
+    const isMaintenance = statusUpper === 'MAINTENANCE' || statusUpper === 'IN_REPAIR';
+    const isAvailable = statusUpper === 'AVAILABLE' || statusUpper === 'READY';
+    const linkedJob = Array.isArray(item.jobs)
+      ? item.jobs.find((j: any) => !CLOSED_JOB_STATUSES.includes(String(j?.status || '').toUpperCase())) || item.jobs[0]
+      : null;
+
+    const cleanDeviceCustomer = isInternalMaintenanceLabel(item.customerName)
+      ? ''
+      : (item.customerName || '');
+    const cleanJobCustomer =
+      !isAvailable &&
+      linkedJob?.customerName &&
+      !isInternalMaintenanceLabel(linkedJob.customerName)
+        ? linkedJob.customerName
+        : '';
+    const cleanJobPhone = !isAvailable ? (linkedJob?.phone || '') : '';
+
+    const resolvedCustomerName = cleanDeviceCustomer || cleanJobCustomer;
+    const resolvedPhone = item.phone || cleanJobPhone;
+
+    const customerDisplay = isMaintenance
+      ? '-'
+      : resolvedCustomerName
+      ? resolvedCustomerName
+      : item.status === 'IN_USE'
+      ? 'กำลังยืมใช้งาน (ไม่ระบุชื่อ)'
+      : '-';
+
+    const phoneDisplay = isMaintenance ? '-' : (resolvedPhone || '-');
+
+    return { isMaintenance, customerDisplay, phoneDisplay };
+  };
+
   return (
     <div className="py-2 px-0 sm:px-6 w-full space-y-4 md:space-y-6">
       
@@ -326,18 +388,7 @@ export default async function BackupInvertersPage({
                 </thead>
                 <tbody className="divide-y divide-gray-200 text-sm text-gray-900">
                   {backups.map((item: any) => {
-                    const statusUpper = item.status?.toUpperCase() || '';
-                    const isMaintenance = statusUpper === 'MAINTENANCE' || statusUpper === 'IN_REPAIR';
-
-                    const customerDisplay = isMaintenance 
-                      ? '-' 
-                      : item.customerName
-                      ? item.customerName
-                      : item.status === 'IN_USE'
-                      ? 'กำลังยืมใช้งาน (ไม่ระบุชื่อ)'
-                      : '-';
-
-                    const phoneDisplay = isMaintenance ? '-' : (item.phone || '-');
+                    const { customerDisplay, phoneDisplay } = resolveCustomerInfo(item);
 
                     const hasBox = item.hasBox ?? item.hasPackage ?? item.hasBoxContainer ?? false;
                     const hasWifi = item.hasWifiDongle ?? item.hasWifi ?? item.hasWifiPlug ?? false;
@@ -435,18 +486,7 @@ export default async function BackupInvertersPage({
 
           <div className="block md:hidden space-y-3.5">
             {backups.map((item: any) => {
-              const statusUpper = item.status?.toUpperCase() || '';
-              const isMaintenance = statusUpper === 'MAINTENANCE' || statusUpper === 'IN_REPAIR';
-
-              const customerDisplay = isMaintenance 
-                ? '-' 
-                : item.customerName
-                ? item.customerName
-                : item.status === 'IN_USE'
-                ? 'กำลังยืมใช้งาน (ไม่ระบุชื่อ)'
-                : '-';
-
-              const phoneDisplay = isMaintenance ? '-' : (item.phone || '-');
+              const { customerDisplay, phoneDisplay } = resolveCustomerInfo(item);
 
               const hasBox = item.hasBox ?? item.hasPackage ?? item.hasBoxContainer ?? false;
               const hasWifi = item.hasWifiDongle ?? item.hasWifi ?? item.hasWifiPlug ?? false;

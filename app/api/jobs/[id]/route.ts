@@ -3,53 +3,14 @@ import { prisma } from '@/lib/prisma';
 import { cookies } from 'next/headers';
 import { getServerSession } from 'next-auth';
 
-// GET: ดึงรายละเอียดใบงานรายตัวตาม ID พร้อมสต็อกและรูปภาพ
-export async function GET(
+async function updateJobById(
   request: Request,
-  { params }: { params: Promise<{ id: string }> | { id: string } }
+  context: { params: Promise<{ id: string }> | { id: string } }
 ) {
   try {
-    const resolvedParams = await params;
+    const resolvedParams = await context.params;
     const id = resolvedParams.id;
-    
-    const job = await prisma.job.findUnique({
-      where: { id },
-      include: {
-        brand: true,
-        stockLogs: {
-          include: {
-            sparePart: {
-              select: {
-                name: true,
-                code: true,
-              },
-            },
-          },
-        },
-        images: true,
-      },
-    });
 
-    if (!job) {
-      return NextResponse.json({ error: 'Job not found' }, { status: 404 });
-    }
-
-    return NextResponse.json({ job }, { status: 200 });
-  } catch (error) {
-    console.error('Failed to fetch job detail:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
-  }
-}
-
-// PUT: อัปเดตข้อมูลใบงาน
-export async function PUT(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> | { id: string } }
-) {
-  try {
-    const resolvedParams = await params;
-    const id = resolvedParams.id;
-    
     const body = await request.json();
     const {
       status,
@@ -128,6 +89,11 @@ export async function PUT(
       if (checkUser) validUserId = checkUser.id;
     }
 
+    const existingJob = await prisma.job.findUnique({ where: { id } });
+    if (!existingJob) {
+      return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+    }
+
     // 1. อัปเดตข้อมูลใบงานหลัก
     const updatedJob = await prisma.job.update({
       where: { id },
@@ -143,8 +109,8 @@ export async function PUT(
         wifiDongleSn: wifiDongleSn || undefined,
         note: note !== undefined ? note : undefined,
         backupDeviceId: backupDeviceId !== undefined ? backupDeviceId : undefined,
-        hasBox: hasBox !== undefined ? (hasBox === true || hasBox === 'true') : false,
-        hasWifiDongle: hasWifiDongle !== undefined ? (hasWifiDongle === true || hasWifiDongle === 'true') : false,
+        hasBox: hasBox !== undefined ? (hasBox === true || hasBox === 'true') : existingJob.hasBox,
+        hasWifiDongle: hasWifiDongle !== undefined ? (hasWifiDongle === true || hasWifiDongle === 'true') : existingJob.hasWifiDongle,
       },
     });
 
@@ -160,17 +126,17 @@ export async function PUT(
       });
     }
 
-    // 🌟 3.1 ถ้าเปลี่ยนสถานะเป็นการสลับเปลี่ยนเครื่องสำรองถาวร ให้บันทึกผู้บันทึกเป็น adminTMDA พร้อมดึงรูปภาพ
+    // 🌟 3.1 ถ้าเปลี่ยนสถานะเป็นการสลับเปลี่ยนเครื่องสำรองถาวร ให้บันทึกผู้บันทึกพร้อมดึงรูปภาพ และนำเครื่องลูกค้าเข้าตารางเครื่องสำรอง
     const permanentSwapStatuses = ['SWAPPED_PERMANENT', 'FINAL_SWAPPED_PERMANENT'];
     if (status && permanentSwapStatuses.includes(status)) {
       const currentJobData = await prisma.job.findUnique({ 
         where: { id },
         include: { images: true }
       });
+
+      const primaryImage = currentJobData?.images?.find(img => img.type?.includes('NAMEPLATE'))?.url || null;
       
       if (currentJobData?.backupDeviceId) {
-        const primaryImage = currentJobData.images.find(img => img.type?.includes('NAMEPLATE'))?.url || null;
-
         await prisma.backupDevice.update({
           where: { id: currentJobData.backupDeviceId },
           data: {
@@ -182,9 +148,13 @@ export async function PUT(
           },
         });
 
-        // โอนย้ายรูปภาพสภาพเครื่องจาก Job ไปยัง BackupDeviceImage
-        for (const img of currentJobData.images) {
-          if (img.url && !img.type?.includes('NAMEPLATE')) {
+        // โอนย้ายรูปภาพสภาพเครื่องจาก Job ไปยัง BackupDeviceImage (ไม่รวมรูปเบิกอะไหล่)
+        for (const img of currentJobData.images || []) {
+          const imgType = String(img.type || '').toUpperCase();
+          const isNameplate = imgType.includes('NAMEPLATE');
+          const isStockLogImg = imgType.includes('STOCK_LOG') || Boolean((img as any).stockLogId);
+
+          if (img.url && !isNameplate && !isStockLogImg) {
             const existingImg = await prisma.backupDeviceImage.findFirst({
               where: { backupDeviceId: currentJobData.backupDeviceId, url: img.url }
             });
@@ -198,6 +168,49 @@ export async function PUT(
               });
             }
           }
+        }
+      }
+
+      // นำเครื่องของลูกค้ากลับมาเป็นเครื่องสำรองในคลัง (พร้อมใช้งาน)
+      const customerSn = (currentJobData?.serialNumber || serialNumber || '').trim();
+      const customerModel = (currentJobData?.model || model || '').trim();
+      if (customerSn && customerModel) {
+        const existingCustomerBackup = await prisma.backupDevice.findFirst({
+          where: { serialNumber: customerSn },
+        });
+
+        const normalizedCat =
+          currentJobData?.category ||
+          category ||
+          'อินเวอร์เตอร์';
+
+        const customerBackupData: any = {
+          status: 'AVAILABLE',
+          category: normalizedCat,
+          brandId: currentJobData?.brandId ?? brandId ?? null,
+          model: customerModel,
+          serialNumber: customerSn,
+          productNo: currentJobData?.productNo ?? productNo ?? null,
+          wifiDongleSn: currentJobData?.wifiDongleSn ?? wifiDongleSn ?? null,
+          hasBox: Boolean(currentJobData?.hasBox),
+          hasWifiDongle: Boolean(currentJobData?.hasWifiDongle),
+          customerName: null,
+          phone: null,
+          userId: validUserId,
+          receiverId: validUserId,
+          receiverName: finalReceiverName,
+          ...(primaryImage ? { imageUrl: primaryImage } : {}),
+        };
+
+        if (existingCustomerBackup) {
+          await prisma.backupDevice.update({
+            where: { id: existingCustomerBackup.id },
+            data: customerBackupData,
+          });
+        } else {
+          await prisma.backupDevice.create({
+            data: customerBackupData,
+          });
         }
       }
     }
@@ -226,6 +239,60 @@ export async function PUT(
     console.error('Failed to update job:', error);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
   }
+}
+
+// GET: ดึงรายละเอียดใบงานรายตัวตาม ID พร้อมสต็อกและรูปภาพ
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> | { id: string } }
+) {
+  try {
+    const resolvedParams = await params;
+    const id = resolvedParams.id;
+    
+    const job = await prisma.job.findUnique({
+      where: { id },
+      include: {
+        brand: true,
+        stockLogs: {
+          include: {
+            sparePart: {
+              select: {
+                name: true,
+                code: true,
+              },
+            },
+          },
+        },
+        images: true,
+      },
+    });
+
+    if (!job) {
+      return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({ job }, { status: 200 });
+  } catch (error) {
+    console.error('Failed to fetch job detail:', error);
+    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+  }
+}
+
+// PUT: อัปเดตข้อมูลใบงาน
+export async function PUT(
+  request: Request,
+  context: { params: Promise<{ id: string }> | { id: string } }
+) {
+  return updateJobById(request, context);
+}
+
+// PATCH: อัปเดตสถานะหรือข้อมูลใบงานบางส่วน
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> | { id: string } }
+) {
+  return updateJobById(request, context);
 }
 
 // DELETE: ลบใบงาน

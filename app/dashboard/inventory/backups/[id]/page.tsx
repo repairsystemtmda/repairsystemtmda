@@ -10,6 +10,14 @@ import { cookies } from 'next/headers';
 
 export const dynamic = 'force-dynamic';
 
+const CLOSED_JOB_STATUSES = [
+  'SWAPPED_PERMANENT',
+  'RETURNED_CUSTOMER_PICKUP',
+  'RETURNED_SHIPPED',
+  'RETURN_BACKUP_AND_DELIVER',
+  'CANCELLED',
+];
+
 export default async function BackupDeviceDetailPage({ 
   params 
 }: { 
@@ -17,7 +25,6 @@ export default async function BackupDeviceDetailPage({
 }) {
   const { id } = await params;
 
-  // 1. ดึงข้อมูล device เบื้องต้นก่อนเพื่อเช็คสถานะ
   const initialDevice = await prisma.backupDevice.findUnique({
     where: { id }
   });
@@ -26,7 +33,6 @@ export default async function BackupDeviceDetailPage({
     notFound();
   }
 
-  // 🌟 2. เช็คสถานะ: หากเครื่องเป็น IN_USE หรือ SWAPPED_PERMANENT
   let device: any = null;
 
   if (initialDevice.status === 'IN_USE' || initialDevice.status === 'SWAPPED_PERMANENT') {
@@ -35,12 +41,13 @@ export default async function BackupDeviceDetailPage({
       include: {
         brand: true,
         images: true,
-        jobs: false
+        jobs: {
+          where: { backupDeviceId: id },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        }
       }
     });
-    if (device) {
-      device.jobs = [];
-    }
   } else {
     const rawDevice = await prisma.backupDevice.findUnique({
       where: { id },
@@ -74,6 +81,16 @@ export default async function BackupDeviceDetailPage({
   if (!device) {
     notFound();
   }
+
+  const linkedJob = Array.isArray(device.jobs)
+    ? device.jobs.find((j: any) => !CLOSED_JOB_STATUSES.includes(String(j?.status || '').toUpperCase())) || device.jobs[0]
+    : null;
+
+  const displayDevice = {
+    ...device,
+    customerName: device.customerName || linkedJob?.customerName || null,
+    phone: device.phone || linkedJob?.phone || null,
+  };
 
   const brands = await prisma.brand.findMany({
     orderBy: { name: 'asc' }
@@ -160,7 +177,6 @@ export default async function BackupDeviceDetailPage({
       }
     }
 
-    // 🌟 ดึงข้อมูลสถานะล่าสุดจาก DB โดยตรงเพื่อป้องกันค่า null และเช็กเงื่อนไขเฉพาะ MAINTENANCE
     const currentDeviceDb = await prisma.backupDevice.findUnique({
       where: { id: deviceId },
       select: { status: true }
@@ -263,7 +279,6 @@ export default async function BackupDeviceDetailPage({
       }
     }
 
-    // 🌟 เพิ่มส่วนนี้: รองรับการรับไฟล์รูปภาพเพิ่มเติม (otherImages) และบันทึกลงตาราง BackupDeviceImage
     const otherImageFiles = formData.getAll('otherImages') as File[];
     for (const file of otherImageFiles) {
       if (file && file instanceof File && file.size > 0) {
@@ -293,8 +308,8 @@ export default async function BackupDeviceDetailPage({
       model,
       serialNumber,
       productNo: productNo || null,
-      customerName: customerName || null,
-      phone: phone || null,
+      customerName: customerName?.trim() || null,
+      phone: phone?.trim() || null,
       note: note || null,
       hasBox,
       hasWifiDongle,
@@ -404,7 +419,7 @@ export default async function BackupDeviceDetailPage({
   return (
     <div className="py-4 px-3 sm:p-6 max-w-7xl mx-auto space-y-4 sm:space-y-6">
       <BackupDeviceFormClient 
-        device={device}
+        device={displayDevice}
         brands={brands}
         statusLabels={statusLabels}
         updateAction={updateAction}

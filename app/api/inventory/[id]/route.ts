@@ -1,6 +1,19 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 
+const CLOSED_JOB_STATUSES = [
+  'SWAPPED_PERMANENT',
+  'RETURNED_CUSTOMER_PICKUP',
+  'RETURNED_SHIPPED',
+  'RETURN_BACKUP_AND_DELIVER',
+  'CANCELLED',
+];
+
+function isInternalMaintenanceLabel(value?: string | null) {
+  if (!value) return false;
+  return /ซ่อมบำรุงในคลัง|ซ่อมเครื่องสำรอง/i.test(String(value));
+}
+
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -9,11 +22,14 @@ export async function GET(
     const resolvedParams = await params;
     const { id } = resolvedParams;
 
-    const device = await prisma.backupDevice.findUnique({
+    const device: any = await prisma.backupDevice.findUnique({
       where: { id },
       include: {
         brand: true,
-        jobs: true,
+        jobs: {
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
       },
     });
 
@@ -21,7 +37,33 @@ export async function GET(
       return NextResponse.json({ message: 'ไม่พบข้อมูลเครื่องสำรอง' }, { status: 404 });
     }
 
-    return NextResponse.json({ device });
+    const statusUpper = String(device.status || '').toUpperCase();
+    const isAvailable = statusUpper === 'AVAILABLE' || statusUpper === 'READY';
+
+    const linkedJob = Array.isArray(device.jobs)
+      ? device.jobs.find((j: any) => !CLOSED_JOB_STATUSES.includes(String(j?.status || '').toUpperCase())) || device.jobs[0]
+      : null;
+
+    const cleanDeviceCustomer = isInternalMaintenanceLabel(device.customerName)
+      ? null
+      : (device.customerName || null);
+
+    const cleanJobCustomer =
+      !isAvailable &&
+      linkedJob?.customerName &&
+      !isInternalMaintenanceLabel(linkedJob.customerName)
+        ? linkedJob.customerName
+        : null;
+
+    const cleanJobPhone = !isAvailable ? (linkedJob?.phone || null) : null;
+
+    const resolvedDevice = {
+      ...device,
+      customerName: cleanDeviceCustomer || cleanJobCustomer || null,
+      phone: device.phone || cleanJobPhone || null,
+    };
+
+    return NextResponse.json({ device: resolvedDevice });
   } catch (error: any) {
     console.error('Error fetching backup device detail:', error);
     return NextResponse.json({ message: 'Internal Server Error', error: error.message }, { status: 500 });
@@ -40,9 +82,10 @@ async function handleUpdate(request: Request, id: string) {
     const serialNumber = formData.get('serialNumber') as string;
     const productNo = formData.get('productNo') as string;
 
-    // ถ้าย้ายกลับมาสถานะ AVAILABLE ให้เคลียร์ชื่อลูกค้าและเบอร์โทรออก แต่ถ้าเป็นสถานะอื่นให้รับค่าที่ส่งมาตามจริง
-    const customerName = status === 'AVAILABLE' ? null : (formData.get('customerName') as string) || null;
-    const phone = status === 'AVAILABLE' ? null : (formData.get('phone') as string) || null;
+    const rawCustomerName = formData.get('customerName') as string | null;
+    const rawPhone = formData.get('phone') as string | null;
+    const customerName = rawCustomerName !== null ? (rawCustomerName.trim() || null) : undefined;
+    const phone = rawPhone !== null ? (rawPhone.trim() || null) : undefined;
 
     // แก้ไขการรับค่า Checkbox จาก FormData ให้รองรับทั้ง 'on' และ 'true'
     const hasBox = formData.get('hasBox') === 'on' || formData.get('hasBox') === 'true';
@@ -68,8 +111,8 @@ async function handleUpdate(request: Request, id: string) {
         model,
         serialNumber,
         productNo: productNo || null,
-        customerName,
-        phone,
+        ...(customerName !== undefined ? { customerName } : {}),
+        ...(phone !== undefined ? { phone } : {}),
         hasBox,
         hasWifiDongle,
         wifiDongleSn: hasWifiDongle ? (wifiDongleSn || null) : null,

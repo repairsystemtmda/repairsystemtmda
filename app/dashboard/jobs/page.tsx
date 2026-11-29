@@ -20,6 +20,7 @@ import {
   Send,
   Truck,
   RefreshCw,
+  RotateCcw,
   XCircle,
   AlertCircle,
   ChevronLeft,
@@ -56,6 +57,12 @@ interface Job {
   };
   createdBy?: string;
   receiverName?: string;
+  stockLogs?: Array<{ id?: string }>;
+  restockLogs?: Array<{ id?: string }>;
+  hasSpareParts?: boolean;
+  hasLoaner?: boolean;
+  loanerStatus?: string | null;
+  loanerSerial?: string | null;
 }
 
 interface Brand {
@@ -80,6 +87,7 @@ function JobsContent() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [brandsList, setBrandsList] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
+  const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
   
   const [searchQuery, setSearchQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
@@ -152,6 +160,31 @@ function JobsContent() {
       }
     } catch (err) {
       console.error('Failed to fetch brands:', err);
+    }
+  };
+
+  const handleUpdateJobStatus = async (jobId: string, nextStatus: string, labelText: string) => {
+    if (!confirm(`ยืนยันเปลี่ยนสถานะใบงานเป็น "${labelText}" ใช่หรือไม่?`)) return;
+
+    try {
+      setUpdatingJobId(jobId);
+      const res = await fetch(`/api/jobs/${jobId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok) {
+        await fetchJobs();
+      } else {
+        alert(data.error || 'ไม่สามารถอัปเดตสถานะใบงานได้');
+      }
+    } catch (err) {
+      console.error('Failed to update job status:', err);
+      alert('ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้');
+    } finally {
+      setUpdatingJobId(null);
     }
   };
 
@@ -261,6 +294,49 @@ function JobsContent() {
       'ซ่อมเสร็จสิ้น', 'ส่งมอบคืนลูกค้า', 'ปิดงานแล้ว'
     ];
     return completedStatuses.includes(status);
+  };
+
+  const isReadyToCloseStatus = (status: string) => {
+    const s = (status || '').toUpperCase().trim();
+    return ['COMPLETED', 'COMPLETED_BY_DEYE', 'SUCCESS', '9'].includes(s) || s.startsWith('9 ·');
+  };
+
+  const isClosedFinalStatus = (status: string) => {
+    const s = (status || '').toUpperCase().trim();
+    return [
+      'RETURNED_CUSTOMER_PICKUP',
+      'RETURNED_SHIPPED',
+      'RETURN_BACKUP_AND_DELIVER',
+      'SWAPPED_PERMANENT',
+      'FINAL_SWAPPED_PERMANENT',
+      'CLOSED',
+      'DELIVERED',
+      'CUSTOMER_PICKED_UP',
+      'RETURNED',
+      'CANCELLED',
+      '10', '11', '12', '13',
+    ].includes(s) || ['10 ·', '11 ·', '12 ·', '13 ·'].some((p) => s.startsWith(p));
+  };
+
+  const hasIssuedSpareParts = (job: Job) => {
+    return Boolean(
+      job.hasSpareParts ||
+      (job.stockLogs && job.stockLogs.length > 0) ||
+      (job.restockLogs && job.restockLogs.length > 0)
+    );
+  };
+
+  const hasBorrowedLoaner = (job: Job) => {
+    const loanerVal = String(job.loanerStatus || '').toUpperCase().trim();
+    const jobStatusVal = String(job.status || '').toUpperCase().trim();
+    return Boolean(
+      job.hasLoaner ||
+      job.loanerSerial ||
+      loanerVal === '5' ||
+      loanerVal.startsWith('5 ·') ||
+      loanerVal.includes('SWAPPED_BACKUP') ||
+      jobStatusVal === 'SWAPPED_BACKUP_DEVICE'
+    );
   };
 
   const getCustomStatusLabel = (status: string) => {
@@ -495,6 +571,10 @@ function JobsContent() {
 
                 const hasBoxChecked = String(job.hasBox) === 'true';
                 const hasWifiChecked = String(job.hasWifiDongle) === 'true';
+                const isUpdatingThis = updatingJobId === job.id;
+                const showCompleteButton = !isReadyToCloseStatus(job.status) && !isClosedFinalStatus(job.status) && hasIssuedSpareParts(job);
+                const showCloseButtons = isReadyToCloseStatus(job.status);
+                const loanerCase = hasBorrowedLoaner(job);
 
                 return (
                   <div key={job.id} className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
@@ -541,6 +621,90 @@ function JobsContent() {
                         </span>
                       </div>
                     </div>
+
+                    {showCompleteButton && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          disabled={isUpdatingThis}
+                          onClick={() => handleUpdateJobStatus(job.id, 'COMPLETED', 'ซ่อมเสร็จสิ้น (รอส่งมอบ)')}
+                          className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />}
+                          <span>ซ่อมเสร็จสิ้น (รอส่งมอบ)</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {showCloseButtons && (
+                      <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-200 space-y-2">
+                        <div className="text-center">
+                          <span className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                            loanerCase
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : 'bg-gray-100 text-gray-700 border-gray-200'
+                          }`}>
+                            {loanerCase ? 'ยืมเครื่องสำรอง' : 'ไม่ได้ยืมเครื่องสำรอง'}
+                          </span>
+                        </div>
+
+                        {loanerCase ? (
+                          <div className="grid grid-cols-1 gap-2">
+                            <button
+                              type="button"
+                              disabled={isUpdatingThis}
+                              onClick={() => handleUpdateJobStatus(job.id, 'SWAPPED_PERMANENT', 'เปลี่ยนเครื่องสำรองให้ถาวร')}
+                              className="py-2 px-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
+                            >
+                              <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
+                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 text-white shrink-0" />}
+                                <span>เปลี่ยนเครื่องสำรองให้ถาวร</span>
+                              </div>
+                              <div className="text-[10px] text-purple-100 mt-0.5">ลูกค้าใช้เครื่องสำรองต่อ</div>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingThis}
+                              onClick={() => handleUpdateJobStatus(job.id, 'RETURN_BACKUP_AND_DELIVER', 'คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า')}
+                              className="py-2 px-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
+                            >
+                              <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
+                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5 text-white shrink-0" />}
+                                <span>คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า</span>
+                              </div>
+                              <div className="text-[10px] text-emerald-100 mt-0.5">คืนเครื่องสำรองแล้วส่งมอบ</div>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 gap-2">
+                            <button
+                              type="button"
+                              disabled={isUpdatingThis}
+                              onClick={() => handleUpdateJobStatus(job.id, 'RETURNED_CUSTOMER_PICKUP', 'ลูกค้ารับเครื่องคืนเองที่ร้าน')}
+                              className="py-2 px-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
+                            >
+                              <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
+                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />}
+                                <span>ลูกค้ารับเครื่องคืนเองที่ร้าน</span>
+                              </div>
+                              <div className="text-[10px] text-emerald-100 mt-0.5">ปิดงานเรียบร้อย</div>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingThis}
+                              onClick={() => handleUpdateJobStatus(job.id, 'RETURNED_SHIPPED', 'จัดส่งเครื่องคืนลูกค้าผ่านระบบขนส่ง')}
+                              className="py-2 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
+                            >
+                              <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
+                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5 text-white shrink-0" />}
+                                <span>จัดส่งเครื่องคืนลูกค้าผ่านระบบขนส่ง</span>
+                              </div>
+                              <div className="text-[10px] text-blue-100 mt-0.5">แจ้งเลขพัสดุ</div>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between pt-1 border-t border-gray-100 text-xs">
                       <div className="text-gray-500 font-bold">แจ้งเมื่อ: {job.createdAt ? new Date(job.createdAt).toLocaleDateString('th-TH') : '-'}</div>

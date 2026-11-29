@@ -3,8 +3,9 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@supabase/supabase-js';
-import { Wrench, ArrowLeft, CheckCircle2, Layers, Printer, FileSpreadsheet, ArrowRight, Send, GitCommit, PlayCircle, ShieldAlert, ShieldCheck, AlertCircle, PackageCheck, Laptop, User } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Layers, Printer, FileSpreadsheet, ArrowRight, Send, GitCommit, PlayCircle, ShieldAlert, ShieldCheck, AlertCircle, PackageCheck, User } from 'lucide-react';
 import JobEditForm from './_components/JobEditForm';
+import BackupSwapModal from './_components/BackupSwapModal';
 import { JobSubmitButton, JobLinkButton } from './_components/JobActionButton';
 
 export const dynamic = 'force-dynamic';
@@ -55,7 +56,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
     include: {
       brand: true,
       backupDevice: true,
-      user: true, 
+      user: true,
       images: true,
       stockLogs: {
         include: {
@@ -77,7 +78,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         { status: 'AVAILABLE' },
         { id: job.backupDeviceId || '' }
       ]
-    }
+    },
+    orderBy: { serialNumber: 'asc' },
   });
 
   const brands = await prisma.brand.findMany({
@@ -107,9 +109,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         return;
       }
 
-      let finalReceiverName = currentJob.user?.name || 'adminTMDA';
-      let validUserId = currentJob.userId || null;
-
+      const finalReceiverName = currentJob.user?.name || 'adminTMDA';
+      const validUserId = currentJob.userId || null;
       const isPermanentSwapStatus = newStatus === 'SWAPPED_PERMANENT';
 
       await prisma.$transaction(async (tx) => {
@@ -122,18 +123,17 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         });
 
         if (
-          (newStatus === 'RETURNED_CUSTOMER_PICKUP' || 
-           newStatus === 'RETURNED_SHIPPED' || 
-           newStatus === 'RETURN_BACKUP_AND_DELIVER') && 
+          (newStatus === 'RETURNED_CUSTOMER_PICKUP' ||
+           newStatus === 'RETURNED_SHIPPED' ||
+           newStatus === 'RETURN_BACKUP_AND_DELIVER') &&
           currentJob.backupDeviceId
         ) {
           await tx.backupDevice.update({
             where: { id: currentJob.backupDeviceId },
-            data: { 
+            data: {
               status: 'AVAILABLE',
               customerName: null,
               phone: null,
-              currentJobId: null
             },
           });
         }
@@ -141,7 +141,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         if (isPermanentSwapStatus && currentJob.backupDeviceId) {
           await tx.backupDevice.update({
             where: { id: currentJob.backupDeviceId },
-            data: { 
+            data: {
               status: 'SWAPPED_PERMANENT',
               customerName: currentJob.customerName || null,
               phone: currentJob.phone || null,
@@ -210,6 +210,9 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
       revalidatePath(`/dashboard/jobs/${id}`);
       revalidatePath('/dashboard/jobs');
       revalidatePath('/dashboard/inventory/backups');
+      if (currentJob.backupDeviceId) {
+        revalidatePath(`/dashboard/inventory/backups/${currentJob.backupDeviceId}`);
+      }
     } catch (error) {
       console.error('Failed to quick update status:', error);
     }
@@ -227,37 +230,40 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
       if (!currentJob) return;
 
-      if (currentJob.backupDeviceId && currentJob.backupDeviceId !== backupDeviceId) {
-        await prisma.backupDevice.update({
-          where: { id: currentJob.backupDeviceId },
-          data: { 
-            status: 'AVAILABLE',
-            customerName: null,
-            phone: null,
+      await prisma.$transaction(async (tx) => {
+        if (currentJob.backupDeviceId && currentJob.backupDeviceId !== backupDeviceId) {
+          await tx.backupDevice.update({
+            where: { id: currentJob.backupDeviceId },
+            data: {
+              status: 'AVAILABLE',
+              customerName: null,
+              phone: null,
+            },
+          });
+        }
+
+        await tx.backupDevice.update({
+          where: { id: backupDeviceId },
+          data: {
+            status: 'IN_USE',
+            customerName: currentJob.customerName || null,
+            phone: currentJob.phone || null,
           },
         });
-      }
 
-      await prisma.backupDevice.update({
-        where: { id: backupDeviceId },
-        data: { 
-          status: 'IN_USE',
-          customerName: currentJob.customerName,
-          phone: currentJob.phone,
-        },
-      });
-
-      await prisma.job.update({
-        where: { id },
-        data: {
-          backupDeviceId,
-          status: 'SWAPPED_BACKUP_DEVICE',
-        },
+        await tx.job.update({
+          where: { id },
+          data: {
+            backupDeviceId,
+            status: 'SWAPPED_BACKUP_DEVICE',
+          },
+        });
       });
 
       revalidatePath(`/dashboard/jobs/${id}`);
       revalidatePath('/dashboard/jobs');
       revalidatePath('/dashboard/inventory/backups');
+      revalidatePath(`/dashboard/inventory/backups/${backupDeviceId}`);
     } catch (error) {
       console.error('Failed to assign backup device:', error);
     }
@@ -279,7 +285,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
     const note = formData.get('note') as string;
     const backupDeviceId = formData.get('backupDeviceId') as string;
     const wifiDongleSn = formData.get('wifiDongleSn') as string;
-    
+
     const hasBox = formData.get('hasBox') === 'on' || formData.get('hasBox') === 'true' || formData.get('hasBox') === 'yes';
     const hasWifiDongle = formData.get('hasWifiDongle') === 'on' || formData.get('hasWifiDongle') === 'true' || formData.get('hasWifiDongle') === 'yes';
 
@@ -295,104 +301,108 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
       if (!currentJob) return;
 
+      const hasBrandIdField = formData.has('brandId');
+      const rawBrandId = formData.get('brandId');
+      const normalizedBrandId =
+        rawBrandId === null || rawBrandId === undefined
+          ? currentJob.brandId
+          : String(rawBrandId).trim() === ''
+            ? currentJob.brandId
+            : String(rawBrandId);
+      const effectiveBrandId = hasBrandIdField ? normalizedBrandId : currentJob.brandId;
+
       const isFinishedStatus = COMPLETED_STATUSES.includes(status);
       if (isFinishedStatus && (!currentJob.stockLogs || currentJob.stockLogs.length === 0)) {
         console.error('Cannot update job to finished status without spare parts log.');
         return;
       }
 
-      if (currentJob.backupDeviceId !== backupDeviceId) {
-        if (currentJob.backupDeviceId) {
-          await prisma.backupDevice.update({
+      const isReturnedStatus =
+        status === 'RETURNED_CUSTOMER_PICKUP' ||
+        status === 'RETURNED_SHIPPED' ||
+        status === 'RETURN_BACKUP_AND_DELIVER';
+      const isPermanentSwapStatus = status === 'SWAPPED_PERMANENT';
+      const nextCustomerName = customerName || currentJob.customerName || null;
+      const nextPhone = phone || currentJob.phone || null;
+
+      await prisma.$transaction(async (tx) => {
+        if (currentJob.backupDeviceId && currentJob.backupDeviceId !== backupDeviceId) {
+          await tx.backupDevice.update({
             where: { id: currentJob.backupDeviceId },
-            data: { 
+            data: {
               status: 'AVAILABLE',
               customerName: null,
               phone: null,
             },
           });
         }
+
         if (backupDeviceId) {
-          await prisma.backupDevice.update({
-            where: { id: backupDeviceId },
-            data: { 
-              status: 'IN_USE',
-              customerName,
-              phone,
-            },
-          });
+          if (isPermanentSwapStatus) {
+            const finalReceiverName = currentJob.user?.name || 'adminTMDA';
+            const validUserId = currentJob.userId || null;
+
+            await tx.backupDevice.update({
+              where: { id: backupDeviceId },
+              data: {
+                status: 'SWAPPED_PERMANENT',
+                customerName: nextCustomerName,
+                phone: nextPhone,
+                receiverName: finalReceiverName,
+                userId: validUserId,
+                receiverId: validUserId,
+              },
+            });
+
+            if (serialNumber) {
+              const formattedCategory = category || 'อินเวอร์เตอร์';
+              const primaryImage = currentJob.images.find(img => !img.stockLogId && (img.type === 'NAMEPLATE' || img.type === 'nameplate'))?.url || null;
+
+              const newCustomerBackupDevice = await tx.backupDevice.create({
+                data: {
+                  model: model || 'Unknown Model',
+                  serialNumber: serialNumber,
+                  category: formattedCategory,
+                  brandId: effectiveBrandId || null,
+                  status: 'AVAILABLE',
+                  imageUrl: primaryImage,
+                  receiverName: finalReceiverName,
+                  userId: validUserId,
+                  receiverId: validUserId,
+                  hasBox: Boolean(hasBox),
+                  hasWifiDongle: Boolean(hasWifiDongle),
+                  wifiDongleSn: wifiDongleSn || null,
+                },
+              });
+
+              await tx.job.update({
+                where: { id: jobId },
+                data: {
+                  backupDeviceId: newCustomerBackupDevice.id,
+                },
+              });
+            }
+          } else if (isReturnedStatus) {
+            await tx.backupDevice.update({
+              where: { id: backupDeviceId },
+              data: {
+                status: 'AVAILABLE',
+                customerName: null,
+                phone: null,
+              },
+            });
+          } else {
+            await tx.backupDevice.update({
+              where: { id: backupDeviceId },
+              data: {
+                status: 'IN_USE',
+                customerName: nextCustomerName,
+                phone: nextPhone,
+              },
+            });
+          }
         }
-      } else if (backupDeviceId) {
-        await prisma.backupDevice.update({
-          where: { id: backupDeviceId },
-          data: {
-            customerName,
-            phone,
-          },
-        });
-      }
-
-      const isPermanentSwapStatus = status === 'SWAPPED_PERMANENT';
-
-      if (isPermanentSwapStatus && currentJob.backupDeviceId) {
-        let finalReceiverName = currentJob.user?.name || 'adminTMDA';
-        let validUserId = currentJob.userId || null;
-
-        await prisma.backupDevice.update({
-          where: { id: currentJob.backupDeviceId },
-          data: { 
-            status: 'SWAPPED_PERMANENT',
-            customerName: customerName || null,
-            phone: phone || null,
-            receiverName: finalReceiverName,
-            userId: validUserId,
-            receiverId: validUserId,
-          },
-        });
-
-        if (serialNumber) {
-          let formattedCategory = category || 'อินเวอร์เตอร์';
-          const primaryImage = currentJob.images.find(img => !img.stockLogId && (img.type === 'NAMEPLATE' || img.type === 'nameplate'))?.url || null;
-
-          const newCustomerBackupDevice = await prisma.backupDevice.create({
-            data: {
-              model: model || 'Unknown Model',
-              serialNumber: serialNumber,
-              category: formattedCategory,
-              brandId: brandId === '' ? null : brandId,
-              status: 'AVAILABLE',
-              imageUrl: primaryImage,
-              receiverName: finalReceiverName,
-              userId: validUserId,
-              receiverId: validUserId,
-              hasBox: Boolean(hasBox),
-              hasWifiDongle: Boolean(hasWifiDongle),
-              wifiDongleSn: wifiDongleSn || null,
-            },
-          });
-
-          await prisma.job.update({
-            where: { id: jobId },
-            data: {
-              backupDeviceId: newCustomerBackupDevice.id,
-            },
-          });
-        }
-      }
-
-      if (
-        (status === 'RETURNED_CUSTOMER_PICKUP' || status === 'RETURNED_SHIPPED' || status === 'RETURN_BACKUP_AND_DELIVER') && 
-        currentJob.backupDeviceId
-      ) {
-        await prisma.backupDevice.update({
-          where: { id: currentJob.backupDeviceId },
-          data: { 
-            status: 'AVAILABLE',
-            customerName: null,
-            phone: null,
-          },
-        });
-      }
+      });
 
       if (deletedImageIdsJson && deletedImageIdsJson.trim() !== '') {
         try {
@@ -555,7 +565,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
           wifiDongleSn,
           hasBox: Boolean(hasBox),
           hasWifiDongle: Boolean(hasWifiDongle),
-          brandId: brandId === '' ? null : brandId,
+          brandId: effectiveBrandId,
           backupDeviceId: backupDeviceId === '' ? null : backupDeviceId,
           closedAt: COMPLETED_STATUSES.includes(status) ? new Date() : null,
         },
@@ -564,6 +574,9 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
       revalidatePath(`/dashboard/jobs/${jobId}`);
       revalidatePath('/dashboard/jobs');
       revalidatePath('/dashboard/inventory/backups');
+      if (backupDeviceId) {
+        revalidatePath(`/dashboard/inventory/backups/${backupDeviceId}`);
+      }
     } catch (error) {
       console.error('Failed to update job:', error);
     }
@@ -584,7 +597,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
           </Link>
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900 flex items-center gap-2 flex-wrap">
-              <User className="w-6 h-6 sm:w-7 sm:h-7 text-blue-600 shrink-0" /> 
+              <User className="w-6 h-6 sm:w-7 sm:h-7 text-blue-600 shrink-0" />
               <span>{job.customerName || 'ไม่ระบุชื่อลูกค้า'}</span>
             </h1>
             <span className="inline-block mt-1 text-xs sm:text-sm font-normal text-gray-500 bg-gray-100 px-2.5 py-1 rounded-lg border border-gray-200">
@@ -635,7 +648,7 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
             </div>
           </div>
           <div className="text-xs bg-white/10 px-3 py-2 rounded-xl text-blue-100 border border-white/15 flex items-center justify-between sm:justify-start gap-2 backdrop-blur-md">
-            <span className="text-slate-300">สถานะปัจจุบัน:</span> 
+            <span className="text-slate-300">สถานะปัจจุบัน:</span>
             <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/25 text-emerald-300 font-semibold border border-emerald-500/40 text-center">
               {STATUS_LABELS[job.status] || job.status}
             </span>
@@ -645,8 +658,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         <div className="flex flex-col gap-3 pt-1">
           {job.status === 'PENDING' && (
             <form action={async () => { 'use server'; await quickUpdateStatus('DIAGNOSE'); }}>
-              <JobSubmitButton 
-                loadingText="กำลังบันทึก..." 
+              <JobSubmitButton
+                loadingText="กำลังบันทึก..."
                 className="w-full sm:w-auto justify-center px-5 py-3 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-indigo-400/35"
               >
                 <PlayCircle className="w-4 h-4 text-indigo-200" /> เริ่มต้นประเมินอาการ <ArrowRight className="w-4 h-4" />
@@ -657,16 +670,16 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
           {job.status === 'DIAGNOSE' && (
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <form action={async () => { 'use server'; await quickUpdateStatus('WAITING_FOR_APPROVAL'); }} className="w-full sm:w-auto">
-                <JobSubmitButton 
-                  loadingText="กำลังบันทึก..." 
+                <JobSubmitButton
+                  loadingText="กำลังบันทึก..."
                   className="w-full justify-center px-4 py-3 bg-orange-600 hover:bg-orange-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-orange-400/35"
                 >
                   <ShieldAlert className="w-4 h-4 text-orange-200 shrink-0" /> ไม่อยู่ในประกัน (รอลูกค้าอนุมัติ)
                 </JobSubmitButton>
               </form>
               <form action={async () => { 'use server'; await quickUpdateStatus('IN_REPAIR'); }} className="w-full sm:w-auto">
-                <JobSubmitButton 
-                  loadingText="กำลังบันทึก..." 
+                <JobSubmitButton
+                  loadingText="กำลังบันทึก..."
                   className="w-full justify-center px-4 py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-blue-400/35"
                 >
                   <ShieldCheck className="w-4 h-4 text-blue-200 shrink-0" /> อยู่ในประกัน (เริ่มซ่อมได้เลย)
@@ -677,8 +690,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
           {job.status === 'WAITING_FOR_APPROVAL' && (
             <form action={async () => { 'use server'; await quickUpdateStatus('IN_REPAIR'); }}>
-              <JobSubmitButton 
-                loadingText="กำลังบันทึก..." 
+              <JobSubmitButton
+                loadingText="กำลังบันทึก..."
                 className="w-full sm:w-auto justify-center px-5 py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-blue-400/35"
               >
                 🛠 ลูกค้าอนุมัติราคาแล้ว เริ่มซ่อมเลย <ArrowRight className="w-4 h-4" />
@@ -693,20 +706,20 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
               <div className="w-full flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-3 border-b border-white/10">
                 {!hasSpareParts ? (
                   <div className="text-xs sm:text-sm text-amber-200 font-medium flex items-start gap-2 leading-relaxed">
-                    <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5 animate-pulse" /> 
+                    <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5 animate-pulse" />
                     <div>
                       <strong className="text-amber-300 font-bold underline decoration-amber-400/60 decoration-2">⚠️ คำเตือนสำคัญ:</strong> ใบงานนี้ยังไม่มีประวัติการเบิกอะไหล่! กรุณากดปุ่มเบิกอะไหล่ก่อน จึงจะสามารถกดซ่อมเสร็จสิ้นได้
                     </div>
                   </div>
                 ) : (
                   <div className="text-xs sm:text-sm text-emerald-200 font-medium flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" /> 
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
                     <span>บันทึกเบิกอะไหล่เรียบร้อยแล้ว สามารถกดซ่อมเสร็จหรือจัดการต่อได้เลย</span>
                   </div>
                 )}
 
                 <JobLinkButton
-                  href={`/dashboard/jobs/${id}/restock`} 
+                  href={`/dashboard/jobs/${id}/restock`}
                   loadingText="กำลังโหลด..."
                   className="w-full sm:w-auto justify-center px-4 py-3 font-bold text-xs sm:text-sm rounded-xl shadow-lg transition flex items-center gap-2 no-underline bg-amber-500 hover:bg-amber-600 text-white ring-4 ring-amber-400/20 shrink-0"
                 >
@@ -731,8 +744,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
                   {hasSpareParts && (
                     <form action={async () => { 'use server'; await quickUpdateStatus('COMPLETED'); }} className="w-full sm:w-auto">
-                      <JobSubmitButton 
-                        loadingText="กำลังบันทึก..." 
+                      <JobSubmitButton
+                        loadingText="กำลังบันทึก..."
                         className="w-full sm:w-auto justify-center px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm transition flex items-center gap-2 cursor-pointer border border-emerald-400/30"
                       >
                         ✅ ซ่อมเครื่องเสร็จสิ้น (COMPLETED)
@@ -742,8 +755,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
                   {isDeyeOrTmda && (
                     <form action={async () => { 'use server'; await quickUpdateStatus('WAITING_DEYE_SEND'); }} className="w-full sm:w-auto">
-                      <JobSubmitButton 
-                        loadingText="กำลังบันทึก..." 
+                      <JobSubmitButton
+                        loadingText="กำลังบันทึก..."
                         className="w-full sm:w-auto justify-center px-4 py-3 bg-purple-600 hover:bg-purple-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm transition flex items-center gap-2 cursor-pointer border border-purple-400/30"
                       >
                         <Send className="w-4 h-4" /> รอส่ง Deye
@@ -757,8 +770,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
           {job.status === 'WAITING_DEYE_SEND' && (
             <form action={async () => { 'use server'; await quickUpdateStatus('SENT_TO_DEYE'); }}>
-              <JobSubmitButton 
-                loadingText="กำลังบันทึก..." 
+              <JobSubmitButton
+                loadingText="กำลังบันทึก..."
                 className="w-full sm:w-auto justify-center px-5 py-3 bg-purple-600 hover:bg-purple-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-purple-400/35"
               >
                 🚚 ส่งเครื่องไป Deye แล้ว <ArrowRight className="w-4 h-4" />
@@ -768,8 +781,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
 
           {job.status === 'SENT_TO_DEYE' && (
             <form action={async () => { 'use server'; await quickUpdateStatus('COMPLETED_BY_DEYE'); }}>
-              <JobSubmitButton 
-                loadingText="กำลังบันทึก..." 
+              <JobSubmitButton
+                loadingText="กำลังบันทึก..."
                 className="w-full sm:w-auto justify-center px-5 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-purple-400/35"
               >
                 ✅ Deye ซ่อมเสร็จส่งกลับมาแล้ว (COMPLETED_BY_DEYE) <CheckCircle2 className="w-4 h-4" />
@@ -786,16 +799,16 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
               {job.backupDeviceId ? (
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <form action={async () => { 'use server'; await quickUpdateStatus('SWAPPED_PERMANENT'); }} className="w-full sm:w-auto">
-                    <JobSubmitButton 
-                      loadingText="กำลังบันทึก..." 
+                    <JobSubmitButton
+                      loadingText="กำลังบันทึก..."
                       className="w-full sm:w-auto justify-center px-4 py-3 bg-purple-600 hover:bg-purple-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow transition cursor-pointer flex items-center gap-2 border border-purple-400/30"
                     >
                       🔄 ทางเลือก 1: เปลี่ยนเครื่องสำรองให้ถาวร
                     </JobSubmitButton>
                   </form>
                   <form action={async () => { 'use server'; await quickUpdateStatus('RETURN_BACKUP_AND_DELIVER'); }} className="w-full sm:w-auto">
-                    <JobSubmitButton 
-                      loadingText="กำลังบันทึก..." 
+                    <JobSubmitButton
+                      loadingText="กำลังบันทึก..."
                       className="w-full sm:w-auto justify-center px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow transition cursor-pointer flex items-center gap-2 border border-purple-400/30"
                     >
                       👤 ทางเลือก 2: คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า
@@ -805,16 +818,16 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
               ) : (
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                   <form action={async () => { 'use server'; await quickUpdateStatus('RETURNED_CUSTOMER_PICKUP'); }} className="w-full sm:w-auto">
-                    <JobSubmitButton 
-                      loadingText="กำลังบันทึก..." 
+                    <JobSubmitButton
+                      loadingText="กำลังบันทึก..."
                       className="w-full sm:w-auto justify-center px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow transition cursor-pointer flex items-center gap-2 border border-purple-400/30"
                     >
                       🏢 ลูกค้ามารับเครื่องคืนเองที่ร้าน
                     </JobSubmitButton>
                   </form>
                   <form action={async () => { 'use server'; await quickUpdateStatus('RETURNED_SHIPPED'); }} className="w-full sm:w-auto">
-                    <JobSubmitButton 
-                      loadingText="กำลังบันทึก..." 
+                    <JobSubmitButton
+                      loadingText="กำลังบันทึก..."
                       className="w-full sm:w-auto justify-center px-4 py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow transition cursor-pointer flex items-center gap-2 border border-purple-400/30"
                     >
                       🚚 จัดส่งเครื่องคืนลูกค้าผ่านระบบขนส่ง
@@ -840,8 +853,8 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
           {job.status !== 'CANCELLED' && !isFinalClosed && (
             <div className="w-full flex justify-end pt-1">
               <form action={async () => { 'use server'; await quickUpdateStatus('CANCELLED'); }}>
-                <JobSubmitButton 
-                  loadingText="กำลังบันทึก..." 
+                <JobSubmitButton
+                  loadingText="กำลังบันทึก..."
                   className="w-full sm:w-auto justify-center px-4 py-2.5 bg-red-950/50 hover:bg-red-900/60 text-red-300 border border-red-800/40 font-semibold rounded-xl text-xs transition cursor-pointer flex items-center gap-1.5"
                 >
                   ❌ ยกเลิกใบงาน
@@ -853,66 +866,15 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
       </div>
 
       {showSwapModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 space-y-5 border border-gray-100 animate-in fade-in zoom-in duration-200">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <Laptop className="w-5 h-5 text-indigo-600" /> เลือกเครื่องสำรองให้ลูกค้าใช้งาน
-              </h3>
-              <JobLinkButton
-                href={`/dashboard/jobs/${id}`}
-                loadingText=""
-                className="text-gray-400 hover:text-gray-600 text-sm font-bold p-1 rounded-lg no-underline transition"
-              >
-                ✕
-              </JobLinkButton>
-            </div>
-
-            <form action={assignBackupDeviceAndSwap} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider mb-2">
-                  เลือกเครื่องสำรองจากคลัง
-                </label>
-                <select
-                  name="backupDeviceId"
-                  required
-                  defaultValue={job.backupDeviceId || ''}
-                  className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm font-semibold text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/25 outline-none transition"
-                >
-                  <option value="">-- กรุณาเลือกเครื่องสำรอง --</option>
-                  {backupDevices.map((dev) => (
-                    <option key={dev.id} value={dev.id}>
-                      {dev.model} (S/N: {dev.serialNumber}) [{dev.status}]
-                    </option>
-                  ))}
-                </select>
-                {backupDevices.length === 0 && (
-                  <p className="text-xs text-red-500 mt-1.5">⚠️ ไม่มีเครื่องสำรองว่างในขณะนี้ กรุณาเพิ่มเครื่องสำรองในเมนูเครื่องสำรองก่อน</p>
-                )}
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-2">
-                <JobLinkButton
-                  href={`/dashboard/jobs/${id}`}
-                  loadingText="กำลังยกเลิก..."
-                  className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-sm rounded-xl transition no-underline inline-flex items-center justify-center"
-                >
-                  ยกเลิก
-                </JobLinkButton>
-                <JobSubmitButton
-                  loadingText="กำลังบันทึก..."
-                  disabled={backupDevices.length === 0}
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm rounded-xl shadow transition cursor-pointer flex items-center gap-2"
-                >
-                  ยืนยันให้ยืมเครื่องสำรอง
-                </JobSubmitButton>
-              </div>
-            </form>
-          </div>
-        </div>
+        <BackupSwapModal
+          jobId={id}
+          defaultBackupDeviceId={job.backupDeviceId}
+          backupDevices={backupDevices}
+          assignAction={assignBackupDeviceAndSwap}
+        />
       )}
 
-      <JobEditForm 
+      <JobEditForm
         job={job}
         brands={brands}
         backupDevices={backupDevices}

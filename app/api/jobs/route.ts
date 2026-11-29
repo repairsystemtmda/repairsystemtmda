@@ -62,11 +62,16 @@ export async function GET(request: Request) {
       where.category = category;
     }
 
-    const jobs = await prisma.job.findMany({
+    const rawJobs = await prisma.job.findMany({
       where,
       include: {
         brand: true,
         backupDevice: true,
+        stockLogs: {
+          select: {
+            id: true,
+          },
+        },
         user: {
           select: {
             id: true,
@@ -79,6 +84,16 @@ export async function GET(request: Request) {
       orderBy: { createdAt: 'desc' },
       take: 100,
     });
+
+    const jobs = rawJobs.map((job) => ({
+      ...job,
+      hasSpareParts: Array.isArray(job.stockLogs) && job.stockLogs.length > 0,
+      hasLoaner: Boolean(
+        job.backupDeviceId ||
+          job.backupDevice ||
+          String(job.status || '').toUpperCase() === 'SWAPPED_BACKUP_DEVICE'
+      ),
+    }));
 
     return NextResponse.json({ jobs }, { status: 200 });
   } catch (error) {

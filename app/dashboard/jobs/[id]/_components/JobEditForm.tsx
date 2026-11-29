@@ -24,7 +24,8 @@ import {
   ZoomOut,
   RotateCw,
   Download,
-  Loader2
+  Loader2,
+  Search
 } from 'lucide-react';
 
 const CLEANED_STATUS_OPTIONS = [
@@ -139,6 +140,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
   const [isEditing, setIsEditing] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState(job.status);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedBackupDeviceId, setSelectedBackupDeviceId] = useState(job.backupDeviceId || '');
+  const [backupSearchQuery, setBackupSearchQuery] = useState('');
 
   const formRef = useRef<HTMLFormElement | null>(null);
   const bypassClientUploadRef = useRef(false);
@@ -223,7 +226,6 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
         if (nameplateInput) nameplateInput.value = nextNameplateUrl;
         if (imagesJsonInput) imagesJsonInput.value = nextImagesJson;
 
-        // ล้างไฟล์ใน input file เพื่อไม่ให้ส่งไฟล์ก้อนใหญ่ซ้ำไปใน FormData
         const fileInputs = formRef.current.querySelectorAll('input[type="file"]');
         fileInputs.forEach((input) => {
           (input as HTMLInputElement).value = '';
@@ -253,16 +255,43 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     setWifiDongleSn(job.wifiDongleSn || '');
     setSelectedCategory(job.category || '');
     setSelectedBrandId(job.brandId || '');
+    setSelectedBackupDeviceId(job.backupDeviceId || '');
+    setBackupSearchQuery('');
     setNameplateFileState(null);
     setOtherFilesState([]);
     setStockLogFilesState({});
     setUploadedNameplateUrlValue('');
     setUploadedImagesJsonValue('');
     setIsSubmitting(false);
-  }, [job.status, job.hasBox, job.hasWifiDongle, job.wifiDongleSn, job.category, job.brandId]);
+  }, [job.status, job.hasBox, job.hasWifiDongle, job.wifiDongleSn, job.category, job.brandId, job.backupDeviceId]);
+
+  const normalizedBackupQuery = backupSearchQuery.trim().toLowerCase();
+  const filteredBackupDevices = (backupDevices || []).filter((dev: any) => {
+    if (!normalizedBackupQuery) return true;
+    const sn = String(dev.serialNumber || '').toLowerCase();
+    const model = String(dev.model || '').toLowerCase();
+    const code = String(dev.code || dev.deviceCode || '').toLowerCase();
+    return (
+      sn.includes(normalizedBackupQuery) ||
+      model.includes(normalizedBackupQuery) ||
+      code.includes(normalizedBackupQuery)
+    );
+  });
+
+  const selectedBackupDevice = (backupDevices || []).find(
+    (dev: any) => String(dev.id) === String(selectedBackupDeviceId)
+  );
 
   const filteredBrands = brands?.filter((b: any) => {
+    if (
+      String(b.id) === String(selectedBrandId) ||
+      String(b.id) === String(job.brandId)
+    ) {
+      return true;
+    }
     if (!selectedCategory) return true;
+    const hasCategoryBinding = Boolean(b.category || b.categoryName || b.categoryId);
+    if (!hasCategoryBinding) return true;
     return (
       b.category === selectedCategory ||
       b.categoryName === selectedCategory ||
@@ -539,6 +568,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                 setWifiDongleSn(job.wifiDongleSn || '');
                 setSelectedCategory(job.category || '');
                 setSelectedBrandId(job.brandId || '');
+                setSelectedBackupDeviceId(job.backupDeviceId || '');
+                setBackupSearchQuery('');
                 setDeletedImageIds([]);
                 setNameplateFileState(null);
                 setOtherFilesState([]);
@@ -725,23 +756,100 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
           />
         </div>
 
-        <div className="w-full">
-          <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <Box className="w-4 h-4 text-gray-700 shrink-0" /> เครื่องสำรองที่ยืม
+        <div className="md:col-span-2 lg:col-span-2 w-full space-y-2">
+          <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider">
+            <Box className="w-4 h-4 text-gray-700 shrink-0" /> เครื่องสำรองที่ยืม (ค้นหาจาก S/N หรือ Model ได้)
           </label>
-          <select 
-            name="backupDeviceId" 
-            defaultValue={job.backupDeviceId || ''} 
-            disabled={!isEditing}
-            className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition appearance-none ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-            }`}
-          >
-            <option value="">-- ไม่มีการยืมเครื่องสำรอง --</option>
-            {backupDevices?.map((dev: any) => (
-              <option key={dev.id} value={dev.id}>{dev.model} (S/N: {dev.serialNumber})</option>
-            ))}
-          </select>
+          <input type="hidden" name="backupDeviceId" value={selectedBackupDeviceId} />
+
+          {!isEditing ? (
+            <div className="px-4 py-3 bg-gray-100 text-gray-700 border border-gray-200 rounded-xl text-base sm:text-sm font-semibold">
+              {selectedBackupDevice
+                ? `${selectedBackupDevice.model || 'ไม่ระบุรุ่น'} (S/N: ${selectedBackupDevice.serialNumber || '-'})`
+                : '-- ไม่มีการยืมเครื่องสำรอง --'}
+            </div>
+          ) : (
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={backupSearchQuery}
+                  onChange={(e) => setBackupSearchQuery(e.target.value)}
+                  placeholder="พิมพ์ S/N (เช่น 4 ตัวท้าย) หรือชื่อรุ่นเพื่อค้นหาเครื่องสำรอง..."
+                  className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-lg text-xs sm:text-sm text-slate-900 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-400 outline-none"
+                />
+                {backupSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setBackupSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    title="ล้างคำค้นหา"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs">
+                <div className="text-slate-800 font-semibold truncate">
+                  {selectedBackupDevice ? (
+                    <>
+                      เลือกอยู่:{' '}
+                      <span className="text-blue-700">
+                        {selectedBackupDevice.model || 'ไม่ระบุรุ่น'} (S/N: {selectedBackupDevice.serialNumber || '-'})
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-slate-500">-- ไม่มีการยืมเครื่องสำรอง --</span>
+                  )}
+                </div>
+                {selectedBackupDeviceId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBackupDeviceId('')}
+                    className="text-red-600 hover:text-red-700 font-bold shrink-0 cursor-pointer"
+                  >
+                    ไม่ยืม / ล้าง
+                  </button>
+                )}
+              </div>
+
+              <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 bg-white border border-slate-200 rounded-lg">
+                {filteredBackupDevices.length > 0 ? (
+                  filteredBackupDevices.slice(0, 20).map((dev: any) => {
+                    const isSelected = String(dev.id) === String(selectedBackupDeviceId);
+                    return (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        onClick={() => setSelectedBackupDeviceId(dev.id)}
+                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-blue-600 text-white font-semibold'
+                            : 'hover:bg-blue-50/70 text-slate-800'
+                        }`}
+                      >
+                        <div className="truncate">
+                          <span className="font-bold">{dev.model || 'ไม่ระบุรุ่น'}</span>
+                          <span className={`ml-2 font-mono ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                            S/N: {dev.serialNumber || '-'}
+                          </span>
+                        </div>
+                        <span className={`text-[11px] shrink-0 ${isSelected ? 'text-white' : 'text-blue-600 font-semibold'}`}>
+                          {isSelected ? '✓ เลือกแล้ว' : 'เลือก'}
+                        </span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="px-3 py-4 text-center text-xs text-slate-400">
+                    ไม่พบเครื่องสำรองที่ตรงกับ &ldquo;{backupSearchQuery}&rdquo;
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {hasWifiDongle && (

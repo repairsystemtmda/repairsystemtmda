@@ -95,8 +95,14 @@ export default function BackupDeviceFormClient({
     setIsMounted(true);
   }, []);
 
-  const currentCustomerName = device.customerName || device.jobs?.[0]?.customerName || '';
-  const currentPhone = device.phone || device.jobs?.[0]?.phone || '';
+  useEffect(() => {
+    setStatus(device.status);
+  }, [device.status]);
+
+  // แสดงชื่อผู้ยืมและเบอร์โทรเฉพาะเมื่อสถานะไม่ใช่ AVAILABLE และอ่านจากข้อมูลเครื่องสำรองโดยตรง
+  const isAvailable = status === 'AVAILABLE';
+  const currentCustomerName = isAvailable ? '' : (device.customerName || '');
+  const currentPhone = isAvailable ? '' : (device.phone || '');
 
   const getInitialBrandId = () => {
     if (device.brandId) return device.brandId;
@@ -641,6 +647,11 @@ export default function BackupDeviceFormClient({
             try {
               const formEl = e.currentTarget;
               const formData = new FormData(formEl);
+
+              if (status === 'AVAILABLE') {
+                formData.set('customerName', '');
+                formData.set('phone', '');
+              }
               
               // แนบไฟล์รูปเนมเพลท (ถ้ามีเลือกไว้ใหม่)
               if (newNameplateFile) {
@@ -816,6 +827,7 @@ export default function BackupDeviceFormClient({
             <div>
               <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">ชื่อลูกค้าผู้ยืม</label>
               <input
+                key={`customer-${status}-${currentCustomerName}`}
                 type="text"
                 name="customerName"
                 defaultValue={currentCustomerName}
@@ -829,6 +841,7 @@ export default function BackupDeviceFormClient({
             <div>
               <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-2">เบอร์โทรศัพท์ติดต่อ</label>
               <input
+                key={`phone-${status}-${currentPhone}`}
                 type="text"
                 name="phone"
                 defaultValue={currentPhone}
