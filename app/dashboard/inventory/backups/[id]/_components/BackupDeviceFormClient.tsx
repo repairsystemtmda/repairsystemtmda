@@ -627,11 +627,12 @@ export default function BackupDeviceFormClient({
           onSubmit={async (e) => {
             e.preventDefault();
 
+            const isChangingToAvailable = status === 'AVAILABLE' && status !== device.status;
             const hasWithdrawnParts = device.jobs?.some(job => 
               job.stockLogs && job.stockLogs.filter((log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)).length > 0
             ) || false;
 
-            if (status === 'AVAILABLE' && !hasWithdrawnParts) {
+            if (isChangingToAvailable && !hasWithdrawnParts) {
               alert('⚠️ ไม่สามารถเปลี่ยนสถานะเป็น "ซ่อมเสร็จ / พร้อมใช้" ได้ เนื่องจากยังไม่มีประวัติการเบิกอะไหล่ กรุณาเบิกอะไหล่อย่างน้อย 1 รายการก่อนครับ');
               return;
             }

@@ -2,8 +2,7 @@ import { prisma } from '@/lib/prisma';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { writeFile, mkdir } from 'fs/promises';
-import path from 'path';
+import { createClient } from '@supabase/supabase-js';
 import { Wrench, ArrowLeft, CheckCircle2, Layers, Printer, FileSpreadsheet, ArrowRight, Send, GitCommit, PlayCircle, ShieldAlert, ShieldCheck, AlertCircle, PackageCheck, Laptop, User } from 'lucide-react';
 import JobEditForm from './_components/JobEditForm';
 import { JobSubmitButton, JobLinkButton } from './_components/JobActionButton';
@@ -409,33 +408,49 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
         }
       }
 
-      const uploadDir = path.join(process.cwd(), 'public', 'uploads');
-      try {
-        await mkdir(uploadDir, { recursive: true });
-      } catch (e) {}
+      const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+      const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+      const supabase = createClient(supabaseUrl, supabaseKey);
+      const bucketName = 'repair-images';
 
-      const saveFileAndGetUrl = async (file: File): Promise<string | null> => {
+      const saveFileAndGetUrl = async (file: File, prefix: string): Promise<string | null> => {
         if (!file || file.size === 0) return null;
         const bytes = await file.arrayBuffer();
         const buffer = Buffer.from(bytes);
+        const safeName = (file.name || 'image').replace(/[^a-zA-Z0-9._-]/g, '_');
         const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-        const filename = `${uniqueSuffix}-${file.name.replace(/\s+/g, '_')}`;
-        const filepath = path.join(uploadDir, filename);
-        await writeFile(filepath, buffer);
-        return `/uploads/${filename}`;
+        const filePath = `repairs/jobs/${jobId}/${prefix}-${uniqueSuffix}-${safeName}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from(bucketName)
+          .upload(filePath, buffer, {
+            contentType: file.type || 'image/jpeg',
+            upsert: false,
+          });
+
+        if (uploadError) {
+          console.error('Failed to upload file to Supabase:', uploadError);
+          throw uploadError;
+        }
+
+        const { data: publicUrlData } = supabase.storage
+          .from(bucketName)
+          .getPublicUrl(filePath);
+
+        return publicUrlData?.publicUrl || null;
       };
 
       const nameplateFile = formData.get('nameplateImages') as File;
       if (nameplateFile && nameplateFile instanceof File && nameplateFile.size > 0) {
-        await prisma.jobImage.deleteMany({
-          where: {
-            jobId: jobId,
-            type: { in: ['NAMEPLATE', 'nameplate'] },
-          },
-        });
-
-        const url = await saveFileAndGetUrl(nameplateFile);
+        const url = await saveFileAndGetUrl(nameplateFile, 'nameplate');
         if (url) {
+          await prisma.jobImage.deleteMany({
+            where: {
+              jobId: jobId,
+              type: { in: ['NAMEPLATE', 'nameplate'] },
+            },
+          });
+
           await prisma.jobImage.create({
             data: {
               url,
@@ -452,21 +467,25 @@ export default async function JobDetailPage({ params, searchParams }: PageProps)
             continue;
           }
 
-          const url = await saveFileAndGetUrl(value);
+          let imageType = 'OTHER';
+          let stockLogId: string | null = null;
+          let prefix = 'other';
+
+          if (key.includes('otherImages')) {
+            imageType = 'OTHER';
+            prefix = 'other';
+          } else if (key.includes('fullBoardImages_')) {
+            imageType = 'FULL_BOARD';
+            stockLogId = key.replace('fullBoardImages_', '');
+            prefix = 'full-board';
+          } else if (key.includes('qrCodeImages_')) {
+            imageType = 'QR_CODE';
+            stockLogId = key.replace('qrCodeImages_', '');
+            prefix = 'qr-code';
+          }
+
+          const url = await saveFileAndGetUrl(value, prefix);
           if (url) {
-            let imageType = 'OTHER';
-            let stockLogId: string | null = null;
-
-            if (key.includes('otherImages')) {
-              imageType = 'OTHER';
-            } else if (key.includes('fullBoardImages_')) {
-              imageType = 'FULL_BOARD';
-              stockLogId = key.replace('fullBoardImages_', '');
-            } else if (key.includes('qrCodeImages_')) {
-              imageType = 'QR_CODE';
-              stockLogId = key.replace('qrCodeImages_', '');
-            }
-
             await prisma.jobImage.create({
               data: {
                 url,
