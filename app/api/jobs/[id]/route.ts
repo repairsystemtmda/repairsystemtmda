@@ -126,7 +126,7 @@ async function updateJobById(
       });
     }
 
-    // 🌟 3.1 ถ้าเปลี่ยนสถานะเป็นการสลับเปลี่ยนเครื่องสำรองถาวร ให้บันทึกผู้บันทึกพร้อมดึงรูปภาพ และนำเครื่องลูกค้าเข้าตารางเครื่องสำรอง
+    // 🌟 3.1 ถ้าเปลี่ยนสถานะเป็นการสลับเปลี่ยนเครื่องสำรองถาวร ให้บันทึกผู้บันทึกพร้อมรูปเนมเพลท และนำเครื่องลูกค้าเข้าตารางเครื่องสำรอง
     const permanentSwapStatuses = ['SWAPPED_PERMANENT', 'FINAL_SWAPPED_PERMANENT'];
     if (status && permanentSwapStatuses.includes(status)) {
       const currentJobData = await prisma.job.findUnique({ 
@@ -147,28 +147,6 @@ async function updateJobById(
             ...(primaryImage ? { imageUrl: primaryImage } : {}),
           },
         });
-
-        // โอนย้ายรูปภาพสภาพเครื่องจาก Job ไปยัง BackupDeviceImage (ไม่รวมรูปเบิกอะไหล่)
-        for (const img of currentJobData.images || []) {
-          const imgType = String(img.type || '').toUpperCase();
-          const isNameplate = imgType.includes('NAMEPLATE');
-          const isStockLogImg = imgType.includes('STOCK_LOG') || Boolean((img as any).stockLogId);
-
-          if (img.url && !isNameplate && !isStockLogImg) {
-            const existingImg = await prisma.backupDeviceImage.findFirst({
-              where: { backupDeviceId: currentJobData.backupDeviceId, url: img.url }
-            });
-            if (!existingImg) {
-              await prisma.backupDeviceImage.create({
-                data: {
-                  url: img.url,
-                  type: 'CONDITION',
-                  backupDeviceId: currentJobData.backupDeviceId,
-                }
-              });
-            }
-          }
-        }
       }
 
       // นำเครื่องของลูกค้ากลับมาเป็นเครื่องสำรองในคลัง (พร้อมใช้งาน)
@@ -215,9 +193,16 @@ async function updateJobById(
       }
     }
 
-    // 3.2 หากเปลี่ยนสถานะเป็นปิดงาน/สำเร็จ/คืนเครื่องปกติ
-    const completedStatuses = ['COMPLETED', 'SUCCESS', 'RETURNED', 'CLOSED', 'CANCELLED', 'COMPLETED_BY_DEYE', 'RETURNED_CUSTOMER_PICKUP', 'RETURNED_SHIPPED', 'RETURN_BACKUP_AND_DELIVER'];
-    if (status && completedStatuses.includes(status)) {
+    // 3.2 หากเปลี่ยนสถานะเป็นคืนเครื่องสำรองหรือปิดงานคืนเครื่อง ค่อยคืนเครื่องสำรองเป็น AVAILABLE และล้างชื่อผู้ยืม
+    const returnBackupStatuses = [
+      'RETURNED',
+      'CLOSED',
+      'CANCELLED',
+      'RETURNED_CUSTOMER_PICKUP',
+      'RETURNED_SHIPPED',
+      'RETURN_BACKUP_AND_DELIVER',
+    ];
+    if (status && returnBackupStatuses.includes(status)) {
       const currentJobData = await prisma.job.findUnique({ where: { id } });
       if (currentJobData?.backupDeviceId) {
         const targetBackup = await prisma.backupDevice.findUnique({ where: { id: currentJobData.backupDeviceId } });

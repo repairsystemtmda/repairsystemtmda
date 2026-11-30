@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, Camera, Upload, Box, Wifi, Activity, Cpu, FileText, X, ScanLine, Tag, Loader2, UserCheck, AlertTriangle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Camera, Upload, Box, Wifi, Activity, FileText, X, ScanLine, Tag, Loader2, UserCheck, AlertTriangle, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 
@@ -65,7 +65,7 @@ async function compressImage(file: File): Promise<File> {
 
 export default function NewJobPage() {
   const router = useRouter();
-  
+
   const [category, setCategory] = useState("อินเวอร์เตอร์");
   const [brandsList, setBrandsList] = useState<{ id: string; name: string; category?: string | null }[]>([]);
   const [brand, setBrand] = useState("");
@@ -73,16 +73,17 @@ export default function NewJobPage() {
   const [hasBox, setHasBox] = useState(false);
   const [hasWifiDongle, setHasWifiDongle] = useState(false);
   const [initialStatus, setInitialStatus] = useState("PENDING");
-  
+
   const [backupCategoryFilter, setBackupCategoryFilter] = useState("อินเวอร์เตอร์");
   const [backupBrandFilter, setBackupBrandFilter] = useState("");
+  const [backupSearchQuery, setBackupSearchQuery] = useState("");
   const [allBackupDevices, setAllBackupDevices] = useState<any[]>([]);
   const [selectedBackupDevice, setSelectedBackupDevice] = useState("");
-  
+
   const [nameplateFile, setNameplateFile] = useState<File | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
+
   const [uploadProgress, setUploadProgress] = useState(0);
   const [loadingText, setLoadingText] = useState("กำลังเตรียมข้อมูล...");
 
@@ -160,7 +161,7 @@ export default function NewJobPage() {
     } else {
       setBrand("OTHER");
     }
-    
+
     if (newCat !== "อินเวอร์เตอร์" && newCat !== "Inverter") {
       setHasWifiDongle(false);
     }
@@ -204,14 +205,25 @@ export default function NewJobPage() {
       matchCat = !devCatClean || devCatClean.includes(selectedCatClean) || selectedCatClean.includes(devCatClean);
     }
 
+    const devBrandName = typeof dev.brand === 'object' ? dev.brand?.name : (dev.brandName || dev.brand || dev.brandId || '');
     let matchBrand = true;
     if (backupBrandFilter) {
-      const devBrandName = typeof dev.brand === 'object' ? dev.brand?.name : (dev.brandName || dev.brand || dev.brandId || '');
       matchBrand = !devBrandName || String(devBrandName).toLowerCase() === String(backupBrandFilter).toLowerCase();
     }
 
-    return matchCat && matchBrand;
+    const query = backupSearchQuery.trim().toLowerCase();
+    let matchSearch = true;
+    if (query) {
+      const sn = String(dev.serialNumber || dev.code || '').toLowerCase();
+      const modelName = String(dev.model || '').toLowerCase();
+      const brandStr = String(devBrandName || '').toLowerCase();
+      matchSearch = sn.includes(query) || modelName.includes(query) || brandStr.includes(query);
+    }
+
+    return matchCat && matchBrand && matchSearch;
   });
+
+  const activeBackupDevice = allBackupDevices.find((dev) => dev.id === selectedBackupDevice);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -278,7 +290,7 @@ export default function NewJobPage() {
           setLoadingText("กำลังอัปโหลดรูปเนมเพลทไปยัง Supabase Storage...");
           const compressedNameplate = await compressImage(nameplateFile);
           const fileName = `nameplate-${Date.now()}-${Math.round(Math.random() * 1e9)}.jpg`;
-          
+
           const { error: uploadError } = await supabase.storage
             .from("repair-images")
             .upload(fileName, compressedNameplate, { contentType: "image/jpeg" });
@@ -321,7 +333,7 @@ export default function NewJobPage() {
           payload.images = uploadedUrls;
         }
       }
-      
+
       setUploadProgress(80);
       setLoadingText("กำลังบันทึกข้อมูลเข้าสู่ระบบ...");
 
@@ -369,8 +381,8 @@ export default function NewJobPage() {
   const isDirectLoanMode = initialStatus === "IN_USE_BACKUP";
 
   return (
-    <div className="min-h-screen bg-gray-50 py-4 px-3 sm:p-6 pb-24 w-full relative">
-      
+    <div className="min-h-screen bg-gray-50 py-4 px-2.5 sm:p-6 pb-24 w-full relative">
+
       {/* Modal แจ้งเตือนเมื่อพบรูปเนมเพลทแนวตั้ง */}
       {orientationAlert.show && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
@@ -417,7 +429,7 @@ export default function NewJobPage() {
                 <span className="text-gray-900">{uploadProgress}%</span>
               </div>
               <div className="w-full bg-gray-100 rounded-full h-3.5 overflow-hidden p-0.5 border border-gray-200">
-                <div 
+                <div
                   className="bg-blue-600 h-full rounded-full transition-all duration-300 ease-out"
                   style={{ width: `${uploadProgress}%` }}
                 ></div>
@@ -428,7 +440,7 @@ export default function NewJobPage() {
       )}
 
       <div className="w-full max-w-5xl mx-auto space-y-5">
-        
+
         <div className="flex items-center gap-3 bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-gray-200">
           <Link
             href="/dashboard/jobs"
@@ -451,9 +463,9 @@ export default function NewJobPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 sm:p-8">
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-3.5 sm:p-8">
           <form onSubmit={handleSubmit} className="space-y-5">
-            
+
             <input type="hidden" name="userId" value={currentUser.id} />
             <input type="hidden" name="receiverName" value={currentUser.name} />
 
@@ -462,7 +474,7 @@ export default function NewJobPage() {
                 <Activity className="w-4 h-4 text-amber-600 shrink-0" /> ประเภทรายการ / สถานะเริ่มต้น (Job Status) *
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                
+
                 <label className={`flex flex-col p-3 border rounded-xl cursor-pointer transition ${initialStatus === 'PENDING' ? 'bg-white border-amber-500 ring-2 ring-amber-400/20 shadow-sm' : 'bg-white/60 border-gray-200 hover:bg-white'}`}>
                   <div className="flex items-center gap-2 mb-1">
                     <input
@@ -527,13 +539,20 @@ export default function NewJobPage() {
             </div>
 
             {isDirectLoanMode ? (
-              <div className="space-y-4 border-2 border-blue-200 bg-blue-50/30 p-4 sm:p-6 rounded-2xl">
-                
-                <div className="p-4 bg-white border border-blue-200 rounded-xl space-y-3 shadow-sm">
-                  <label className="block text-xs sm:text-sm font-semibold text-blue-900 flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-blue-600 shrink-0" /> เลือกเครื่องสำรองที่พร้อมใช้งาน *
-                  </label>
-                  
+              <div className="space-y-4 border-2 border-blue-200 bg-blue-50/30 p-2.5 sm:p-6 rounded-2xl">
+
+                <div className="p-2.5 sm:p-4 bg-white border border-blue-200 rounded-xl space-y-3 shadow-sm">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                    <label className="text-xs sm:text-sm font-bold text-gray-900 flex items-center gap-2">
+                      <Box className="w-4 h-4 text-gray-700 shrink-0" /> เครื่องสำรองที่ยืม (ค้นหาจาก S/N หรือ MODEL ได้) *
+                    </label>
+                    <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full self-start sm:self-auto">
+                      พร้อมใช้งาน {filteredBackupDevices.length} รายการ
+                    </span>
+                  </div>
+
+                  <input type="hidden" name="backupDeviceId" value={selectedBackupDevice} />
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] font-semibold text-gray-700 mb-1">กรองตามหมวดหมู่:</label>
@@ -569,31 +588,108 @@ export default function NewJobPage() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-700 mb-1">เลือกเครื่องสำรองจากผลการกรอง (พร้อมใช้งาน {filteredBackupDevices.length} รายการ) *:</label>
-                    <select
-                      name="backupDeviceId"
-                      required
-                      value={selectedBackupDevice}
-                      onChange={(e) => setSelectedBackupDevice(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-white text-gray-900 border border-blue-400 rounded-xl text-xs sm:text-sm font-bold focus:ring-2 focus:ring-blue-500 outline-none"
-                    >
-                      <option value="">-- กรุณาเลือกเครื่องสำรอง --</option>
-                      {filteredBackupDevices.map((device) => (
-                        <option key={device.id} value={device.id}>
-                          [{device.serialNumber || device.code || 'ไม่มี S/N'}] - {device.model} ({typeof device.brand === 'object' ? device.brand?.name : (device.brand || 'ไม่ระบุแบรนด์')})
-                        </option>
-                      ))}
-                    </select>
-                    {filteredBackupDevices.length === 0 && (
-                      <p className="text-[11px] text-red-600 mt-1 font-semibold">
-                        ❌ ไม่พบเครื่องสำรองที่พร้อมใช้งานในคลัง กรุณาตรวจสอบสถานะเครื่องสำรองในเมนูเครื่องสำรอง
-                      </p>
-                    )}
+                  {/* กรอบหลักครอบช่องค้นหา แถบสถานะ และรายการเครื่องสำรอง */}
+                  <div className="border border-gray-200 rounded-2xl p-2 sm:p-4 bg-gray-50/40 space-y-2.5">
+                    {/* ช่องค้นหา */}
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={backupSearchQuery}
+                        onChange={(e) => setBackupSearchQuery(e.target.value)}
+                        placeholder="พิมพ์ S/N หรือชื่อรุ่นเพื่อค้นหา..."
+                        className="w-full pl-9 pr-8 py-2.5 bg-white text-gray-900 border border-gray-300 rounded-xl text-xs sm:text-sm font-medium focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition"
+                      />
+                      {backupSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setBackupSearchQuery("")}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* แถบสถานะเครื่องที่เลือกอยู่ */}
+                    <div className="bg-white border border-gray-200 rounded-xl px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-xs sm:text-sm">
+                      {activeBackupDevice ? (
+                        <>
+                          <div className="font-bold text-gray-800 break-all leading-snug">
+                            เลือกอยู่:{" "}
+                            <span className="text-blue-600">
+                              {activeBackupDevice.model} (S/N: {activeBackupDevice.serialNumber || activeBackupDevice.code || "-"})
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBackupDevice("")}
+                            className="shrink-0 whitespace-nowrap text-xs sm:text-sm font-bold text-red-600 hover:text-red-700 cursor-pointer"
+                          >
+                            ไม่ยืม / ล้าง
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-gray-500 font-medium whitespace-nowrap">-- ไม่มีการยืมเครื่องสำรอง --</span>
+                      )}
+                    </div>
+
+                    {/* รายการเครื่องสำรอง */}
+                    <div className="border border-gray-200 rounded-xl bg-white overflow-hidden">
+                      <div className="max-h-60 overflow-y-auto divide-y divide-gray-100">
+                        {filteredBackupDevices.length > 0 ? (
+                          filteredBackupDevices.map((device) => {
+                            const isSelected = selectedBackupDevice === device.id;
+                            const snText = device.serialNumber || device.code || "ไม่มี S/N";
+
+                            return (
+                              <div
+                                key={device.id}
+                                onClick={() => setSelectedBackupDevice(device.id)}
+                                className={`px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 transition cursor-pointer ${
+                                  isSelected
+                                    ? "bg-blue-600 text-white"
+                                    : "bg-white text-gray-900 hover:bg-gray-50"
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                                  <span
+                                    className={`text-xs sm:text-sm font-extrabold break-all leading-tight ${
+                                      isSelected ? "text-white" : "text-gray-900"
+                                    }`}
+                                  >
+                                    {device.model || "-"}
+                                  </span>
+                                  <span
+                                    className={`text-[11px] sm:text-xs font-mono whitespace-nowrap leading-tight ${
+                                      isSelected ? "text-blue-100 font-semibold" : "text-gray-500"
+                                    }`}
+                                  >
+                                    S/N: {snText}
+                                  </span>
+                                </div>
+
+                                <span
+                                  className={`shrink-0 whitespace-nowrap text-xs sm:text-sm font-bold ${
+                                    isSelected ? "text-white" : "text-blue-600 hover:text-blue-700"
+                                  }`}
+                                >
+                                  {isSelected ? "✓ เลือกแล้ว" : "เลือก"}
+                                </span>
+                              </div>
+                            );
+                          })
+                        ) : (
+                          <div className="px-4 py-6 text-center text-xs text-red-600 font-semibold">
+                            ❌ ไม่พบเครื่องสำรองที่พร้อมใช้งานตรงกับเงื่อนไขหรือคำค้นหา
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-xl border border-blue-200 space-y-3 shadow-sm">
+                <div className="bg-white p-3 sm:p-4 rounded-xl border border-blue-200 space-y-3 shadow-sm">
                   <label className="block text-xs sm:text-sm font-semibold text-blue-900 flex items-center gap-2">
                     <UserCheck className="w-4 h-4 text-blue-600 shrink-0" /> ข้อมูลผู้ยืม (แสดงผลที่หน้ารายการเครื่องสำรอง)
                   </label>
@@ -876,12 +972,12 @@ export default function NewJobPage() {
                     <label className="block text-xs sm:text-sm font-semibold text-indigo-900 flex items-center gap-2">
                       <Tag className="w-4 h-4 text-indigo-600 shrink-0" /> รูปถ่ายเนมเพลท (Nameplate) <span className="text-red-500">* (ถ่ายรูปแนวนอนเท่านั้น)</span>
                     </label>
-                    
+
                     {!nameplateFile ? (
                       <label className="border-2 border-dashed border-indigo-300 bg-white rounded-xl p-4 text-center hover:bg-indigo-50/30 transition cursor-pointer block">
-                        <input 
-                          type="file" 
-                          accept="image/*" 
+                        <input
+                          type="file"
+                          accept="image/*"
                           className="sr-only"
                           onChange={handleNameplateChange}
                         />
@@ -927,12 +1023,12 @@ export default function NewJobPage() {
                   <label className="block text-xs sm:text-sm font-semibold text-gray-700 flex items-center gap-2">
                     <Camera className="w-4 h-4 text-blue-600 shrink-0" /> รูปถ่ายสภาพเครื่องและหลักฐานอื่นๆ <span className="text-red-500">*</span>
                   </label>
-                  
+
                   <label className="border-2 border-dashed border-gray-300 rounded-2xl p-5 text-center hover:bg-gray-50 transition cursor-pointer block relative">
-                    <input 
-                      type="file" 
-                      multiple 
-                      accept="image/*" 
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
                       className="sr-only"
                       onChange={(e) => {
                         if (e.target.files) {
@@ -1007,7 +1103,7 @@ export default function NewJobPage() {
             )}
 
             <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-gray-100">
-              <Link 
+              <Link
                 href="/dashboard/jobs"
                 className="w-1/3 sm:w-auto text-center px-4 py-3 border border-gray-300 text-gray-700 text-xs sm:text-sm font-medium rounded-xl hover:bg-gray-100 transition shadow-sm"
               >
@@ -1018,7 +1114,7 @@ export default function NewJobPage() {
                 disabled={isSubmitting}
                 className="w-2/3 sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-medium rounded-xl transition shadow-sm disabled:opacity-50 cursor-pointer font-bold"
               >
-                <CheckCircle2 className="w-4 h-4" /> 
+                <CheckCircle2 className="w-4 h-4" />
                 {isSubmitting ? "กำลังประมวลผล..." : isDirectLoanMode ? "บันทึกการให้ยืมเครื่องสำรอง" : "บันทึกเปิดใบงาน"}
               </button>
             </div>
