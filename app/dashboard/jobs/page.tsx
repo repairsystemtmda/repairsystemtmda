@@ -4,16 +4,16 @@ import { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useSession } from 'next-auth/react';
-import { 
-  Plus, 
-  Search, 
-  Edit, 
-  Trash2, 
-  FileSpreadsheet, 
-  X, 
-  Clock, 
-  FileText, 
-  Box, 
+import {
+  Plus,
+  Search,
+  Edit,
+  Trash2,
+  FileSpreadsheet,
+  X,
+  Clock,
+  FileText,
+  Box,
   Wifi,
   Wrench,
   CheckCircle2,
@@ -27,7 +27,9 @@ import {
   ChevronRight,
   AlertTriangle,
   User,
-  Loader2
+  Loader2,
+  Sparkles,
+  Store,
 } from 'lucide-react';
 import { JOB_STATUSES, getStatusLabel } from '@/lib/constants';
 import { isInternalOrBackupJob } from '@/lib/jobUtils';
@@ -46,6 +48,11 @@ interface Job {
   phone?: string;
   model?: string;
   serialNumber?: string;
+  newSerialNumber?: string;
+  repairNote?: string;
+  completionOption?: string;
+  trackingNumber?: string;
+  closedAt?: string | null;
   hasBox?: boolean;
   hasWifiDongle?: boolean | string;
   wifiDongleSn?: string;
@@ -71,13 +78,41 @@ interface Brand {
   category?: string;
 }
 
+type CompletionChoice = 'FULL_TEST_PASS' | 'REPAIRED' | 'NEW_UNIT';
+
 const STANDARD_CATEGORIES = [
   'อินเวอร์เตอร์',
   'ออปติไมเซอร์',
   'ไมโครอินเวอร์เตอร์',
   'แบตเตอรี่',
-  'อินเวอร์เตอร์ปั๊มน้ำ'
+  'อินเวอร์เตอร์ปั๊มน้ำ',
 ];
+
+function isStandardMultiCategoryFlow(
+  category?: string | null,
+  brandName?: string | null
+): boolean {
+  const cat = (category || '').trim().toLowerCase();
+  const brand = (brandName || '').trim().toLowerCase();
+  const isDeye = brand === 'deye';
+
+  if (
+    cat.includes('ออปติไมเซอร์') ||
+    cat.includes('optimizer') ||
+    cat.includes('ไมโครอินเวอร์เตอร์') ||
+    cat.includes('micro') ||
+    cat.includes('ปั๊มน้ำ') ||
+    cat.includes('pump')
+  ) {
+    return true;
+  }
+
+  if (cat.includes('แบตเตอรี่') || cat.includes('battery')) {
+    return !isDeye;
+  }
+
+  return false;
+}
 
 function JobsContent() {
   const { data: session } = useSession();
@@ -88,7 +123,19 @@ function JobsContent() {
   const [brandsList, setBrandsList] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
-  
+
+  // ป็อปอัป "ซ่อมเสร็จ" สำหรับเส้นทางมาตรฐาน (3 หัวข้อ)
+  const [completingJob, setCompletingJob] = useState<Job | null>(null);
+  const [selectedChoice, setSelectedChoice] = useState<CompletionChoice>('FULL_TEST_PASS');
+  const [repairDetail, setRepairDetail] = useState('');
+  const [newUnitSn, setNewUnitSn] = useState('');
+  const [modalError, setModalError] = useState<string | null>(null);
+
+  // ป็อปอัป "สถานะ 11 — จัดส่งขนส่งพร้อมเลขพัสดุ" สำหรับเส้นทางมาตรฐาน
+  const [shippingJob, setShippingJob] = useState<Job | null>(null);
+  const [trackingInput, setTrackingInput] = useState('');
+  const [shippingError, setShippingError] = useState<string | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(statusParam || 'ALL');
@@ -101,7 +148,9 @@ function JobsContent() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [exportBrand, setExportBrand] = useState<'deye' | 'invt'>('deye');
-  const [datePreset, setDatePreset] = useState<'7days' | '15days' | 'thisMonth' | 'lastMonth' | 'custom'>('15days');
+  const [datePreset, setDatePreset] = useState<
+    '7days' | '15days' | 'thisMonth' | 'lastMonth' | 'custom'
+  >('15days');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
 
@@ -134,9 +183,9 @@ function JobsContent() {
       setLoading(true);
       const res = await fetch('/api/jobs');
       const data = await res.json();
-      
+
       if (res.ok) {
-        const jobList = Array.isArray(data) ? data : (data.jobs || []);
+        const jobList = Array.isArray(data) ? data : data.jobs || [];
         setJobs(jobList);
       } else {
         setJobs([]);
@@ -161,6 +210,113 @@ function JobsContent() {
     } catch (err) {
       console.error('Failed to fetch brands:', err);
     }
+  };
+
+  const patchJobInStateAndApi = async (
+    jobId: string,
+    patchPayload: Record<string, unknown>,
+    statePatch: Partial<Job>
+  ) => {
+    setJobs((prev) => prev.map((item) => (item.id === jobId ? { ...item, ...statePatch } : item)));
+    try {
+      setUpdatingJobId(jobId);
+      const res = await fetch(`/api/jobs/${jobId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patchPayload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || 'ไม่สามารถอัปเดตสถานะใบงานได้');
+      }
+    } catch (err) {
+      console.error('Failed to update job:', err);
+      alert('ไม่สามารถเชื่อมต่อกับเซิร์ฟเวอร์ได้');
+    } finally {
+      setUpdatingJobId(null);
+    }
+  };
+
+  const openStandardCompleteModal = (job: Job) => {
+    setModalError(null);
+    setSelectedChoice((job.completionOption as CompletionChoice) || 'FULL_TEST_PASS');
+    setRepairDetail(job.repairNote || '');
+    setNewUnitSn(job.newSerialNumber || '');
+    setCompletingJob(job);
+  };
+
+  const handleConfirmStandardComplete = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!completingJob) return;
+    setModalError(null);
+
+    if (selectedChoice === 'REPAIRED' && !repairDetail.trim()) {
+      setModalError('กรุณากรอกข้อมูลการซ่อม');
+      return;
+    }
+
+    if (selectedChoice === 'NEW_UNIT' && !newUnitSn.trim()) {
+      setModalError('กรุณากรอก Serial Number (S/N) เครื่องใหม่');
+      return;
+    }
+
+    const targetJob = completingJob;
+    const trimmedNote = repairDetail.trim();
+    const trimmedSn = newUnitSn.trim();
+
+    setCompletingJob(null);
+
+    await patchJobInStateAndApi(
+      targetJob.id,
+      {
+        status: 'COMPLETED',
+        completionOption: selectedChoice,
+        repairNote: selectedChoice === 'REPAIRED' ? trimmedNote : undefined,
+        newSerialNumber: selectedChoice === 'NEW_UNIT' ? trimmedSn : undefined,
+      },
+      {
+        status: 'COMPLETED',
+        completionOption: selectedChoice,
+        repairNote: selectedChoice === 'REPAIRED' ? trimmedNote : targetJob.repairNote,
+        newSerialNumber: selectedChoice === 'NEW_UNIT' ? trimmedSn : targetJob.newSerialNumber,
+      }
+    );
+  };
+
+  const handleStandardCloseStatus10 = async (job: Job) => {
+    const nowIso = new Date().toISOString();
+    await patchJobInStateAndApi(
+      job.id,
+      { status: '10', closedAt: nowIso },
+      { status: '10', closedAt: nowIso }
+    );
+  };
+
+  const openStandardCloseStatus11 = (job: Job) => {
+    setShippingError(null);
+    setTrackingInput(job.trackingNumber || '');
+    setShippingJob(job);
+  };
+
+  const handleConfirmStandardCloseStatus11 = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shippingJob) return;
+    if (!trackingInput.trim()) {
+      setShippingError('กรุณากรอกเลขพัสดุสำหรับจัดส่งขนส่ง');
+      return;
+    }
+
+    const targetJob = shippingJob;
+    const trimmedTracking = trackingInput.trim();
+    const nowIso = new Date().toISOString();
+
+    setShippingJob(null);
+
+    await patchJobInStateAndApi(
+      targetJob.id,
+      { status: '11', trackingNumber: trimmedTracking, closedAt: nowIso },
+      { status: '11', trackingNumber: trimmedTracking, closedAt: nowIso }
+    );
   };
 
   const handleUpdateJobStatus = async (jobId: string, nextStatus: string, labelText: string) => {
@@ -201,13 +357,13 @@ function JobsContent() {
     return c;
   };
 
-  const filteredBrandsList = brandsList.filter((brand) => {
-    if (categoryFilter === 'ALL') return true;
-    if (!brand.category || brand.category.trim() === '') return true; 
-    return normalizeCategory(brand.category) === normalizeCategory(categoryFilter);
-  }).filter((brand, index, self) => 
-    index === self.findIndex((b) => b.name === brand.name)
-  );
+  const filteredBrandsList = brandsList
+    .filter((brand) => {
+      if (categoryFilter === 'ALL') return true;
+      if (!brand.category || brand.category.trim() === '') return true;
+      return normalizeCategory(brand.category) === normalizeCategory(categoryFilter);
+    })
+    .filter((brand, index, self) => index === self.findIndex((b) => b.name === brand.name));
 
   const handleDeleteJob = async (id: string, jobNo: string) => {
     if (!confirm(`คุณต้องการลบใบงาน ${jobNo} ใช่หรือไม่?`)) return;
@@ -234,7 +390,7 @@ function JobsContent() {
     setIsExporting(true);
     const now = new Date();
     let startDate = '';
-    let endDate = now.toISOString().split('T')[0];
+    const endDate = now.toISOString().split('T')[0];
 
     if (datePreset === '7days') {
       const d = new Date();
@@ -249,22 +405,27 @@ function JobsContent() {
       startDate = d.toISOString().split('T')[0];
     } else if (datePreset === 'lastMonth') {
       const startD = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      const endD = new Date(now.getFullYear(), now.getMonth(), 0);
       startDate = startD.toISOString().split('T')[0];
-      endDate = endD.toISOString().split('T')[0];
     } else if (datePreset === 'custom') {
       startDate = customStartDate;
-      endDate = customEndDate;
-      if (!startDate || !endDate) {
+      if (!startDate || !customEndDate) {
         alert('กรุณาเลือกวันที่เริ่มต้นและสิ้นสุดให้ครบถ้วน');
         setIsExporting(false);
         return;
       }
     }
 
-    let exportUrl = exportBrand === 'deye' 
-      ? `/api/export-deye?startDate=${startDate}&endDate=${endDate}`
-      : `/api/export-dashboard?startDate=${startDate}&endDate=${endDate}`;
+    const finalEndDate =
+      datePreset === 'lastMonth'
+        ? new Date(now.getFullYear(), now.getMonth(), 0).toISOString().split('T')[0]
+        : datePreset === 'custom'
+          ? customEndDate
+          : endDate;
+
+    const exportUrl =
+      exportBrand === 'deye'
+        ? `/api/export-deye?startDate=${startDate}&endDate=${finalEndDate}`
+        : `/api/export-dashboard?startDate=${startDate}&endDate=${finalEndDate}`;
 
     window.open(exportUrl, '_blank');
 
@@ -287,11 +448,24 @@ function JobsContent() {
 
   const isJobCompleted = (status: string) => {
     const completedStatuses = [
-      'COMPLETED', 'COMPLETED_BY_DEYE', 'RETURNED_CUSTOMER_PICKUP',
-      'RETURNED_SHIPPED', 'RETURN_BACKUP_AND_DELIVER', 'SWAPPED_PERMANENT',
+      'COMPLETED',
+      'COMPLETED_BY_DEYE',
+      'RETURNED_CUSTOMER_PICKUP',
+      'RETURNED_SHIPPED',
+      'RETURN_BACKUP_AND_DELIVER',
+      'SWAPPED_PERMANENT',
       'FINAL_SWAPPED_PERMANENT',
-      'CLOSED', 'SUCCESS', 'DELIVERED', 'CUSTOMER_PICKED_UP', 'RETURNED', 'CANCELLED',
-      'ซ่อมเสร็จสิ้น', 'ส่งมอบคืนลูกค้า', 'ปิดงานแล้ว'
+      '10',
+      '11',
+      'CLOSED',
+      'SUCCESS',
+      'DELIVERED',
+      'CUSTOMER_PICKED_UP',
+      'RETURNED',
+      'CANCELLED',
+      'ซ่อมเสร็จสิ้น',
+      'ส่งมอบคืนลูกค้า',
+      'ปิดงานแล้ว',
     ];
     return completedStatuses.includes(status);
   };
@@ -303,26 +477,31 @@ function JobsContent() {
 
   const isClosedFinalStatus = (status: string) => {
     const s = (status || '').toUpperCase().trim();
-    return [
-      'RETURNED_CUSTOMER_PICKUP',
-      'RETURNED_SHIPPED',
-      'RETURN_BACKUP_AND_DELIVER',
-      'SWAPPED_PERMANENT',
-      'FINAL_SWAPPED_PERMANENT',
-      'CLOSED',
-      'DELIVERED',
-      'CUSTOMER_PICKED_UP',
-      'RETURNED',
-      'CANCELLED',
-      '10', '11', '12', '13',
-    ].includes(s) || ['10 ·', '11 ·', '12 ·', '13 ·'].some((p) => s.startsWith(p));
+    return (
+      [
+        'RETURNED_CUSTOMER_PICKUP',
+        'RETURNED_SHIPPED',
+        'RETURN_BACKUP_AND_DELIVER',
+        'SWAPPED_PERMANENT',
+        'FINAL_SWAPPED_PERMANENT',
+        'CLOSED',
+        'DELIVERED',
+        'CUSTOMER_PICKED_UP',
+        'RETURNED',
+        'CANCELLED',
+        '10',
+        '11',
+        '12',
+        '13',
+      ].includes(s) || ['10 ·', '11 ·', '12 ·', '13 ·'].some((p) => s.startsWith(p))
+    );
   };
 
   const hasIssuedSpareParts = (job: Job) => {
     return Boolean(
       job.hasSpareParts ||
-      (job.stockLogs && job.stockLogs.length > 0) ||
-      (job.restockLogs && job.restockLogs.length > 0)
+        (job.stockLogs && job.stockLogs.length > 0) ||
+        (job.restockLogs && job.restockLogs.length > 0)
     );
   };
 
@@ -331,22 +510,29 @@ function JobsContent() {
     const jobStatusVal = String(job.status || '').toUpperCase().trim();
     return Boolean(
       job.hasLoaner ||
-      job.loanerSerial ||
-      loanerVal === '5' ||
-      loanerVal.startsWith('5 ·') ||
-      loanerVal.includes('SWAPPED_BACKUP') ||
-      jobStatusVal === 'SWAPPED_BACKUP_DEVICE'
+        job.loanerSerial ||
+        loanerVal === '5' ||
+        loanerVal.startsWith('5 ·') ||
+        loanerVal.includes('SWAPPED_BACKUP') ||
+        jobStatusVal === 'SWAPPED_BACKUP_DEVICE'
     );
   };
 
   const getCustomStatusLabel = (status: string) => {
     switch ((status || '').toUpperCase()) {
-      case 'IN_PROGRESS': return 'กำลังดำเนินการซ่อม';
-      case 'CLAIM_NEW_MACHINE': return 'เคลมเครื่องใหม่';
+      case 'IN_PROGRESS':
+        return 'กำลังดำเนินการซ่อม';
+      case 'CLAIM_NEW_MACHINE':
+        return 'เคลมเครื่องใหม่';
       case 'SWAPPED_PERMANENT':
-      case 'FINAL_SWAPPED_PERMANENT': 
+      case 'FINAL_SWAPPED_PERMANENT':
         return 'สลับเปลี่ยนเครื่องสำรองให้ถาวร';
-      default: return getStatusLabel(status);
+      case '10':
+        return 'ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)';
+      case '11':
+        return 'ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)';
+      default:
+        return getStatusLabel(status);
     }
   };
 
@@ -378,6 +564,8 @@ function JobsContent() {
       case 'COMPLETED':
       case 'SUCCESS':
         return { style: 'bg-emerald-600 text-white font-bold shadow-xs', Icon: CheckCircle2 };
+      case '10':
+      case '11':
       case 'RETURNED_CUSTOMER_PICKUP':
       case 'RETURNED_SHIPPED':
       case 'RETURN_BACKUP_AND_DELIVER':
@@ -403,31 +591,44 @@ function JobsContent() {
       return ['IN_PROGRESS', 'IN_REPAIR', 'REPAIRING', 'กำลังซ่อม'].includes(upperJobStatus);
     }
     if (upperFilter === 'RETURNED' || upperFilter === 'RETURNED_CUSTOMER_PICKUP') {
-      return ['RETURNED', 'RETURNED_CUSTOMER_PICKUP', 'RETURNED_SHIPPED', 'RETURN_BACKUP_AND_DELIVER', 'DELIVERED', 'CLOSED'].includes(upperJobStatus);
+      return [
+        'RETURNED',
+        'RETURNED_CUSTOMER_PICKUP',
+        'RETURNED_SHIPPED',
+        'RETURN_BACKUP_AND_DELIVER',
+        '10',
+        '11',
+        'DELIVERED',
+        'CLOSED',
+      ].includes(upperJobStatus);
     }
     return upperJobStatus === upperFilter;
   };
 
-  const filteredJobs = jobs.filter((job) => {
-    if (isInternalOrBackupJob(job)) return false;
+  const filteredJobs = jobs
+    .filter((job) => {
+      if (isInternalOrBackupJob(job)) return false;
 
-    const q = submittedQuery.toLowerCase();
-    const customerName = (job.customerName || '').toLowerCase();
-    const matchSearch =
-      q === '' ||
-      (job.jobNo || '').toLowerCase().includes(q) ||
-      customerName.includes(q) ||
-      (job.model || '').toLowerCase().includes(q) ||
-      (job.serialNumber || '').toLowerCase().includes(q);
+      const q = submittedQuery.toLowerCase();
+      const customerName = (job.customerName || '').toLowerCase();
+      const matchSearch =
+        q === '' ||
+        (job.jobNo || '').toLowerCase().includes(q) ||
+        customerName.includes(q) ||
+        (job.model || '').toLowerCase().includes(q) ||
+        (job.serialNumber || '').toLowerCase().includes(q);
 
-    const matchStatus = matchJobStatusCustom(job.status, statusFilter);
-    const matchCategory = categoryFilter === 'ALL' || normalizeCategory(job.category) === normalizeCategory(categoryFilter);
-    const matchBrand = brandFilter === 'ALL' || (job.brand?.name || '').toLowerCase() === brandFilter.toLowerCase();
+      const matchStatus = matchJobStatusCustom(job.status, statusFilter);
+      const matchCategory =
+        categoryFilter === 'ALL' || normalizeCategory(job.category) === normalizeCategory(categoryFilter);
+      const matchBrand =
+        brandFilter === 'ALL' || (job.brand?.name || '').toLowerCase() === brandFilter.toLowerCase();
 
-    return matchSearch && matchStatus && matchCategory && matchBrand;
-  }).sort((a, b) => {
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(); 
-  });
+      return matchSearch && matchStatus && matchCategory && matchBrand;
+    })
+    .sort((a, b) => {
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
 
   const totalPages = Math.ceil(filteredJobs.length / itemsPerPage) || 1;
   const indexOfLastItem = currentPage * itemsPerPage;
@@ -437,6 +638,63 @@ function JobsContent() {
   const userRole = (session?.user as any)?.role;
   const isAdmin = userRole === 'ADMIN';
   const isManager = userRole === 'MANAGER';
+
+  const renderStandardCardActions = (job: Job, isUpdatingThis: boolean) => {
+    const s = (job.status || '').toUpperCase().trim();
+    const isCompleted = s === 'COMPLETED';
+    const isFinal = ['10', '11', 'CANCELLED'].includes(s);
+
+    if (isFinal) return null;
+
+    if (!isCompleted) {
+      return (
+        <button
+          type="button"
+          disabled={isUpdatingThis}
+          onClick={() => openStandardCompleteModal(job)}
+          className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+        >
+          {isUpdatingThis ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
+          )}
+          <span>ซ่อมเสร็จ</span>
+        </button>
+      );
+    }
+
+    return (
+      <div className="grid grid-cols-1 gap-2">
+        <button
+          type="button"
+          disabled={isUpdatingThis}
+          onClick={() => handleStandardCloseStatus10(job)}
+          className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+        >
+          {isUpdatingThis ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Store className="w-3.5 h-3.5 text-white shrink-0" />
+          )}
+          <span>สถานะ 10 (ลูกค้ารับเอง)</span>
+        </button>
+        <button
+          type="button"
+          disabled={isUpdatingThis}
+          onClick={() => openStandardCloseStatus11(job)}
+          className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
+        >
+          {isUpdatingThis ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Truck className="w-3.5 h-3.5 text-white shrink-0" />
+          )}
+          <span>สถานะ 11 (จัดส่งขนส่งพร้อมเลขพัสดุ)</span>
+        </button>
+      </div>
+    );
+  };
 
   if (loading) {
     return (
@@ -460,27 +718,35 @@ function JobsContent() {
           </div>
           <div>
             <h1 className="text-lg sm:text-xl font-black text-gray-900">รายการแจ้งซ่อม</h1>
-            <p className="text-xs sm:text-sm font-bold text-gray-500 mt-0.5">ติดตามและจัดการสถานะใบงานแจ้งซ่อมทั้งหมดของลูกค้า</p>
+            <p className="text-xs sm:text-sm font-bold text-gray-500 mt-0.5">
+              ติดตามและจัดการสถานะใบงานแจ้งซ่อมทั้งหมดของลูกค้า
+            </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap w-full md:w-auto">
           {isAdmin && (
             <button
-              onClick={() => { setExportBrand('deye'); setIsExportModalOpen(true); }}
+              onClick={() => {
+                setExportBrand('deye');
+                setIsExportModalOpen(true);
+              }}
               className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm transition cursor-pointer whitespace-nowrap"
             >
-              <FileSpreadsheet className="w-4 h-4 shrink-0" /> 
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
               <span>Export Deye/TMDA</span>
             </button>
           )}
 
           {(isAdmin || isManager) && (
             <button
-              onClick={() => { setExportBrand('invt'); setIsExportModalOpen(true); }}
+              onClick={() => {
+                setExportBrand('invt');
+                setIsExportModalOpen(true);
+              }}
               className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 px-3 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm transition cursor-pointer whitespace-nowrap"
             >
-              <FileSpreadsheet className="w-4 h-4 shrink-0" /> 
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
               <span>Export อื่นๆ</span>
             </button>
           )}
@@ -489,7 +755,7 @@ function JobsContent() {
             href="/dashboard/jobs/new"
             className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-full text-xs sm:text-sm shadow-md transition no-underline whitespace-nowrap"
           >
-            <Plus className="w-4 h-4 shrink-0" /> 
+            <Plus className="w-4 h-4 shrink-0" />
             <span>เปิดใบงานใหม่</span>
           </Link>
         </div>
@@ -503,7 +769,9 @@ function JobsContent() {
             placeholder="ค้นหาชื่อลูกค้า, เบอร์โทร, หรือ S/N..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') setSubmittedQuery(searchQuery); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') setSubmittedQuery(searchQuery);
+            }}
             className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-bold text-gray-900 outline-none focus:border-blue-500 transition"
           />
         </div>
@@ -516,7 +784,9 @@ function JobsContent() {
           >
             <option value="ALL">สถานะทั้งหมด</option>
             {JOB_STATUSES.map((st) => (
-              <option key={st.value} value={st.value}>{st.label}</option>
+              <option key={st.value} value={st.value}>
+                {st.label}
+              </option>
             ))}
           </select>
 
@@ -527,7 +797,9 @@ function JobsContent() {
           >
             <option value="ALL">หมวดหมู่ทั้งหมด</option>
             {STANDARD_CATEGORIES.map((cat, index) => (
-              <option key={index} value={cat}>{cat}</option>
+              <option key={index} value={cat}>
+                {cat}
+              </option>
             ))}
           </select>
 
@@ -538,7 +810,9 @@ function JobsContent() {
           >
             <option value="ALL">แบรนด์ทั้งหมด</option>
             {filteredBrandsList.map((brand) => (
-              <option key={brand.id} value={brand.name}>{brand.name}</option>
+              <option key={brand.id} value={brand.name}>
+                {brand.name}
+              </option>
             ))}
           </select>
 
@@ -550,7 +824,13 @@ function JobsContent() {
           </button>
 
           <button
-            onClick={() => { setSearchQuery(''); setSubmittedQuery(''); setStatusFilter('ALL'); setCategoryFilter('ALL'); setBrandFilter('ALL'); }}
+            onClick={() => {
+              setSearchQuery('');
+              setSubmittedQuery('');
+              setStatusFilter('ALL');
+              setCategoryFilter('ALL');
+              setBrandFilter('ALL');
+            }}
             className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-extrabold text-sm rounded-xl transition shadow-sm cursor-pointer shrink-0"
           >
             <X className="w-4 h-4 shrink-0 text-gray-500" /> ล้าง
@@ -565,28 +845,46 @@ function JobsContent() {
               {currentJobs.map((job) => {
                 const brandName = job.brand?.name ? `(${job.brand.name})` : '';
                 const categoryText = job.category ? job.category : '-';
-                
-                const creatorName = job.user?.name || job.user?.username || job.user?.email || job.receiverName || job.createdBy || '-';
+                const isStandardFlow = isStandardMultiCategoryFlow(job.category, job.brand?.name);
+
+                const creatorName =
+                  job.user?.name ||
+                  job.user?.username ||
+                  job.user?.email ||
+                  job.receiverName ||
+                  job.createdBy ||
+                  '-';
                 const { style, Icon } = getStatusBadgeConfig(job.status);
 
                 const hasBoxChecked = String(job.hasBox) === 'true';
                 const hasWifiChecked = String(job.hasWifiDongle) === 'true';
                 const isUpdatingThis = updatingJobId === job.id;
-                const showCompleteButton = !isReadyToCloseStatus(job.status) && !isClosedFinalStatus(job.status) && hasIssuedSpareParts(job);
-                const showCloseButtons = isReadyToCloseStatus(job.status);
+                const showLegacyCompleteButton =
+                  !isStandardFlow &&
+                  !isReadyToCloseStatus(job.status) &&
+                  !isClosedFinalStatus(job.status) &&
+                  hasIssuedSpareParts(job);
+                const showLegacyCloseButtons = !isStandardFlow && isReadyToCloseStatus(job.status);
                 const loanerCase = hasBorrowedLoaner(job);
 
                 return (
-                  <div key={job.id} className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
+                  <div
+                    key={job.id}
+                    className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3"
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <span className="text-xs font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-md">
                           {categoryText} {brandName}
                         </span>
-                        <h3 className="text-base font-black text-gray-900 mt-1">{job.customerName || '-'}</h3>
+                        <h3 className="text-base font-black text-gray-900 mt-1">
+                          {job.customerName || '-'}
+                        </h3>
                         <p className="text-xs font-bold text-gray-500">โทร: {job.phone || '-'}</p>
                       </div>
-                      <span className={`px-2.5 py-1 rounded-full text-[11px] inline-flex items-center gap-1 shrink-0 ${style}`}>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[11px] inline-flex items-center gap-1 shrink-0 ${style}`}
+                      >
                         <Icon className="w-3 h-3 shrink-0 text-white" />
                         {getCustomStatusLabel(job.status)}
                       </span>
@@ -601,14 +899,28 @@ function JobsContent() {
                         <span className="text-gray-500 font-bold">Serial Number:</span>
                         <span className="font-bold text-gray-900">{job.serialNumber || '-'}</span>
                       </div>
-                      
+
                       <div className="flex justify-between items-center pt-1.5 border-t border-gray-200">
                         <span className="text-gray-500 font-bold">อุปกรณ์เสริม:</span>
                         <div className="flex items-center gap-1.5">
-                          <span title={hasBoxChecked ? "มีกล่อง" : "ไม่มีกล่อง"} className={`px-2 py-0.5 rounded text-[11px] font-bold border inline-flex items-center gap-1 ${hasBoxChecked ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-gray-100 text-gray-300 border-gray-200'}`}>
+                          <span
+                            title={hasBoxChecked ? 'มีกล่อง' : 'ไม่มีกล่อง'}
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold border inline-flex items-center gap-1 ${
+                              hasBoxChecked
+                                ? 'bg-amber-50 text-amber-600 border-amber-200'
+                                : 'bg-gray-100 text-gray-300 border-gray-200'
+                            }`}
+                          >
                             <Box className="w-3 h-3" /> กล่อง
                           </span>
-                          <span title={hasWifiChecked ? "มี WiFi" : "ไม่มี WiFi"} className={`px-2 py-0.5 rounded text-[11px] font-bold border inline-flex items-center gap-1 ${hasWifiChecked ? 'bg-blue-50 text-blue-600 border-blue-200' : 'bg-gray-100 text-gray-300 border-gray-200'}`}>
+                          <span
+                            title={hasWifiChecked ? 'มี WiFi' : 'ไม่มี WiFi'}
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold border inline-flex items-center gap-1 ${
+                              hasWifiChecked
+                                ? 'bg-blue-50 text-blue-600 border-blue-200'
+                                : 'bg-gray-100 text-gray-300 border-gray-200'
+                            }`}
+                          >
                             <Wifi className="w-3 h-3" /> WiFi
                           </span>
                         </div>
@@ -622,28 +934,40 @@ function JobsContent() {
                       </div>
                     </div>
 
-                    {showCompleteButton && (
+                    {isStandardFlow && (
+                      <div className="pt-1">{renderStandardCardActions(job, isUpdatingThis)}</div>
+                    )}
+
+                    {showLegacyCompleteButton && (
                       <div className="pt-1">
                         <button
                           type="button"
                           disabled={isUpdatingThis}
-                          onClick={() => handleUpdateJobStatus(job.id, 'COMPLETED', 'ซ่อมเสร็จสิ้น (รอส่งมอบ)')}
+                          onClick={() =>
+                            handleUpdateJobStatus(job.id, 'COMPLETED', 'ซ่อมเสร็จสิ้น (รอส่งมอบ)')
+                          }
                           className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
                         >
-                          {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />}
+                          {isUpdatingThis ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
+                          )}
                           <span>ซ่อมเสร็จสิ้น (รอส่งมอบ)</span>
                         </button>
                       </div>
                     )}
 
-                    {showCloseButtons && (
+                    {showLegacyCloseButtons && (
                       <div className="bg-gray-50 p-2.5 rounded-xl border border-gray-200 space-y-2">
                         <div className="text-center">
-                          <span className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                            loanerCase
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : 'bg-gray-100 text-gray-700 border-gray-200'
-                          }`}>
+                          <span
+                            className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                              loanerCase
+                                ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                : 'bg-gray-100 text-gray-700 border-gray-200'
+                            }`}
+                          >
                             {loanerCase ? 'ยืมเครื่องสำรอง' : 'ไม่ได้ยืมเครื่องสำรอง'}
                           </span>
                         </div>
@@ -653,26 +977,50 @@ function JobsContent() {
                             <button
                               type="button"
                               disabled={isUpdatingThis}
-                              onClick={() => handleUpdateJobStatus(job.id, 'SWAPPED_PERMANENT', 'เปลี่ยนเครื่องสำรองให้ถาวร')}
+                              onClick={() =>
+                                handleUpdateJobStatus(
+                                  job.id,
+                                  'SWAPPED_PERMANENT',
+                                  'เปลี่ยนเครื่องสำรองให้ถาวร'
+                                )
+                              }
                               className="py-2 px-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
                             >
                               <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
-                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5 text-white shrink-0" />}
+                                {isUpdatingThis ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <RefreshCw className="w-3.5 h-3.5 text-white shrink-0" />
+                                )}
                                 <span>เปลี่ยนเครื่องสำรองให้ถาวร</span>
                               </div>
-                              <div className="text-[10px] text-purple-100 mt-0.5">ลูกค้าใช้เครื่องสำรองต่อ</div>
+                              <div className="text-[10px] text-purple-100 mt-0.5">
+                                ลูกค้าใช้เครื่องสำรองต่อ
+                              </div>
                             </button>
                             <button
                               type="button"
                               disabled={isUpdatingThis}
-                              onClick={() => handleUpdateJobStatus(job.id, 'RETURN_BACKUP_AND_DELIVER', 'คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า')}
+                              onClick={() =>
+                                handleUpdateJobStatus(
+                                  job.id,
+                                  'RETURN_BACKUP_AND_DELIVER',
+                                  'คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า'
+                                )
+                              }
                               className="py-2 px-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
                             >
                               <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
-                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5 text-white shrink-0" />}
+                                {isUpdatingThis ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="w-3.5 h-3.5 text-white shrink-0" />
+                                )}
                                 <span>คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า</span>
                               </div>
-                              <div className="text-[10px] text-emerald-100 mt-0.5">คืนเครื่องสำรองแล้วส่งมอบ</div>
+                              <div className="text-[10px] text-emerald-100 mt-0.5">
+                                คืนเครื่องสำรองแล้วส่งมอบ
+                              </div>
                             </button>
                           </div>
                         ) : (
@@ -680,23 +1028,45 @@ function JobsContent() {
                             <button
                               type="button"
                               disabled={isUpdatingThis}
-                              onClick={() => handleUpdateJobStatus(job.id, 'RETURNED_CUSTOMER_PICKUP', 'ลูกค้ารับเครื่องคืนเองที่ร้าน')}
+                              onClick={() =>
+                                handleUpdateJobStatus(
+                                  job.id,
+                                  'RETURNED_CUSTOMER_PICKUP',
+                                  'ลูกค้ารับเครื่องคืนเองที่ร้าน'
+                                )
+                              }
                               className="py-2 px-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
                             >
                               <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
-                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />}
+                                {isUpdatingThis ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
+                                )}
                                 <span>ลูกค้ารับเครื่องคืนเองที่ร้าน</span>
                               </div>
-                              <div className="text-[10px] text-emerald-100 mt-0.5">ปิดงานเรียบร้อย</div>
+                              <div className="text-[10px] text-emerald-100 mt-0.5">
+                                ปิดงานเรียบร้อย
+                              </div>
                             </button>
                             <button
                               type="button"
                               disabled={isUpdatingThis}
-                              onClick={() => handleUpdateJobStatus(job.id, 'RETURNED_SHIPPED', 'จัดส่งเครื่องคืนลูกค้าผ่านระบบขนส่ง')}
+                              onClick={() =>
+                                handleUpdateJobStatus(
+                                  job.id,
+                                  'RETURNED_SHIPPED',
+                                  'จัดส่งเครื่องคืนลูกค้าผ่านระบบขนส่ง'
+                                )
+                              }
                               className="py-2 px-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white transition cursor-pointer text-center shadow-xs"
                             >
                               <div className="text-xs font-bold inline-flex items-center justify-center gap-1">
-                                {isUpdatingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5 text-white shrink-0" />}
+                                {isUpdatingThis ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Truck className="w-3.5 h-3.5 text-white shrink-0" />
+                                )}
                                 <span>จัดส่งเครื่องคืนลูกค้าผ่านระบบขนส่ง</span>
                               </div>
                               <div className="text-[10px] text-blue-100 mt-0.5">แจ้งเลขพัสดุ</div>
@@ -707,12 +1077,23 @@ function JobsContent() {
                     )}
 
                     <div className="flex items-center justify-between pt-1 border-t border-gray-100 text-xs">
-                      <div className="text-gray-500 font-bold">แจ้งเมื่อ: {job.createdAt ? new Date(job.createdAt).toLocaleDateString('th-TH') : '-'}</div>
+                      <div className="text-gray-500 font-bold">
+                        แจ้งเมื่อ:{' '}
+                        {job.createdAt
+                          ? new Date(job.createdAt).toLocaleDateString('th-TH')
+                          : '-'}
+                      </div>
                       <div className="flex items-center gap-1.5">
-                        <Link href={`/dashboard/jobs/${job.id}`} className="p-2 bg-sky-50 hover:bg-sky-100 text-sky-600 rounded-xl transition shadow-sm">
+                        <Link
+                          href={`/dashboard/jobs/${job.id}`}
+                          className="p-2 bg-sky-50 hover:bg-sky-100 text-sky-600 rounded-xl transition shadow-sm"
+                        >
                           <Edit className="w-4 h-4" />
                         </Link>
-                        <button onClick={() => handleDeleteJob(job.id, job.jobNo)} className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition shadow-sm cursor-pointer">
+                        <button
+                          onClick={() => handleDeleteJob(job.id, job.jobNo)}
+                          className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-xl transition shadow-sm cursor-pointer"
+                        >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
@@ -746,8 +1127,14 @@ function JobsContent() {
                       const isOverdue = !completed && pendingDays > 14;
                       const brandName = job.brand?.name ? `(${job.brand.name})` : '';
                       const categoryText = job.category ? job.category : '-';
-                      
-                      const creatorName = job.user?.name || job.user?.username || job.user?.email || job.receiverName || job.createdBy || '-';
+
+                      const creatorName =
+                        job.user?.name ||
+                        job.user?.username ||
+                        job.user?.email ||
+                        job.receiverName ||
+                        job.createdBy ||
+                        '-';
                       const { style, Icon } = getStatusBadgeConfig(job.status);
 
                       const hasBoxChecked = String(job.hasBox) === 'true';
@@ -755,19 +1142,40 @@ function JobsContent() {
 
                       return (
                         <tr key={job.id} className="hover:bg-gray-50/80 transition">
-                          <td className="py-4 px-6 font-bold text-gray-900">{job.customerName || '-'}</td>
+                          <td className="py-4 px-6 font-bold text-gray-900">
+                            {job.customerName || '-'}
+                          </td>
                           <td className="py-4 px-6 font-bold text-gray-900">{job.phone || '-'}</td>
-                          <td className="py-4 px-6 font-bold text-gray-900 whitespace-nowrap">{job.model || '-'}</td>
-                          <td className="py-4 px-6 font-bold text-gray-900">{job.serialNumber || '-'}</td>
+                          <td className="py-4 px-6 font-bold text-gray-900 whitespace-nowrap">
+                            {job.model || '-'}
+                          </td>
+                          <td className="py-4 px-6 font-bold text-gray-900">
+                            {job.serialNumber || '-'}
+                          </td>
                           <td className="py-4 px-6 font-bold text-gray-800">
-                            {categoryText} <span className="text-gray-700 font-bold">{brandName}</span>
+                            {categoryText}{' '}
+                            <span className="text-gray-700 font-bold">{brandName}</span>
                           </td>
                           <td className="py-4 px-6 text-center">
                             <div className="flex items-center justify-center gap-2">
-                              <span title={hasBoxChecked ? "มีกล่อง" : "ไม่มีกล่อง"} className={`p-1.5 rounded-lg border ${hasBoxChecked ? 'bg-amber-50 text-amber-600 border-amber-200' : 'bg-gray-100 text-gray-300 border-gray-200'}`}>
+                              <span
+                                title={hasBoxChecked ? 'มีกล่อง' : 'ไม่มีกล่อง'}
+                                className={`p-1.5 rounded-lg border ${
+                                  hasBoxChecked
+                                    ? 'bg-amber-50 text-amber-600 border-amber-200'
+                                    : 'bg-gray-100 text-gray-300 border-gray-200'
+                                }`}
+                              >
                                 <Box className="w-4 h-4" />
                               </span>
-                              <span title={hasWifiChecked ? "มี WiFi" : "ไม่มี WiFi"} className={`p-1.5 rounded-lg border ${hasWifiChecked ? 'bg-blue-50 text-blue-600 border-blue-200' : 'bg-gray-100 text-gray-300 border-gray-200'}`}>
+                              <span
+                                title={hasWifiChecked ? 'มี WiFi' : 'ไม่มี WiFi'}
+                                className={`p-1.5 rounded-lg border ${
+                                  hasWifiChecked
+                                    ? 'bg-blue-50 text-blue-600 border-blue-200'
+                                    : 'bg-gray-100 text-gray-300 border-gray-200'
+                                }`}
+                              >
                                 <Wifi className="w-4 h-4" />
                               </span>
                             </div>
@@ -779,17 +1187,33 @@ function JobsContent() {
                             </div>
                           </td>
                           <td className="py-4 px-6">
-                            <span className={`px-3.5 py-1.5 rounded-full text-xs inline-flex items-center gap-1.5 ${style}`}>
+                            <span
+                              className={`px-3.5 py-1.5 rounded-full text-xs inline-flex items-center gap-1.5 ${style}`}
+                            >
                               <Icon className="w-3.5 h-3.5 shrink-0 text-white" />
                               {getCustomStatusLabel(job.status)}
                             </span>
                           </td>
                           <td className="py-4 px-6 font-bold text-gray-900 text-xs">
-                            <div>{job.createdAt ? new Date(job.createdAt).toLocaleDateString('th-TH') : '-'}</div>
+                            <div>
+                              {job.createdAt
+                                ? new Date(job.createdAt).toLocaleDateString('th-TH')
+                                : '-'}
+                            </div>
                             <div className="mt-1">
                               {!completed ? (
-                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${isOverdue ? 'bg-red-50 text-red-600 border border-red-200 animate-pulse' : 'bg-amber-50 text-amber-700 border border-amber-200'}`}>
-                                  {isOverdue ? <AlertTriangle className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold ${
+                                    isOverdue
+                                      ? 'bg-red-50 text-red-600 border border-red-200 animate-pulse'
+                                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                  }`}
+                                >
+                                  {isOverdue ? (
+                                    <AlertTriangle className="w-3 h-3" />
+                                  ) : (
+                                    <Clock className="w-3 h-3" />
+                                  )}
                                   ค้าง {pendingDays} วัน
                                 </span>
                               ) : (
@@ -801,10 +1225,16 @@ function JobsContent() {
                           </td>
                           <td className="py-4 px-6 text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              <Link href={`/dashboard/jobs/${job.id}`} className="p-2 bg-sky-50 hover:bg-sky-100 text-sky-600 rounded-lg transition shadow-sm">
+                              <Link
+                                href={`/dashboard/jobs/${job.id}`}
+                                className="p-2 bg-sky-50 hover:bg-sky-100 text-sky-600 rounded-lg transition shadow-sm"
+                              >
                                 <Edit className="w-4 h-4" />
                               </Link>
-                              <button onClick={() => handleDeleteJob(job.id, job.jobNo)} className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition shadow-sm cursor-pointer">
+                              <button
+                                onClick={() => handleDeleteJob(job.id, job.jobNo)}
+                                className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition shadow-sm cursor-pointer"
+                              >
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
@@ -820,30 +1250,57 @@ function JobsContent() {
             {totalPages > 1 && (
               <div className="bg-white p-4 rounded-2xl border border-gray-200 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
                 <span className="text-xs font-bold text-gray-500">
-                  แสดงหน้า <span className="text-blue-600">{currentPage}</span> จากทั้งหมด <span className="text-gray-900">{totalPages}</span> หน้า (รวม {filteredJobs.length} รายการ)
+                  แสดงหน้า <span className="text-blue-600">{currentPage}</span> จากทั้งหมด{' '}
+                  <span className="text-gray-900">{totalPages}</span> หน้า (รวม {filteredJobs.length}{' '}
+                  รายการ)
                 </span>
 
                 <div className="flex items-center gap-2">
-                  <button onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))} disabled={currentPage === 1} className="inline-flex items-center gap-1 px-3 py-2 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-700 font-bold rounded-xl text-xs transition cursor-pointer">
+                  <button
+                    onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                    disabled={currentPage === 1}
+                    className="inline-flex items-center gap-1 px-3 py-2 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-700 font-bold rounded-xl text-xs transition cursor-pointer"
+                  >
                     <ChevronLeft className="w-4 h-4" /> ก่อนหน้า
                   </button>
 
                   <div className="flex items-center gap-1">
                     {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => {
-                      if (totalPages <= 5 || page === 1 || page === totalPages || (page >= currentPage - 1 && page <= currentPage + 1)) {
+                      if (
+                        totalPages <= 5 ||
+                        page === 1 ||
+                        page === totalPages ||
+                        (page >= currentPage - 1 && page <= currentPage + 1)
+                      ) {
                         return (
-                          <button key={page} onClick={() => setCurrentPage(page)} className={`w-9 h-9 rounded-xl text-xs font-bold transition cursor-pointer ${currentPage === page ? 'bg-blue-600 text-white shadow-sm' : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'}`}>
+                          <button
+                            key={page}
+                            onClick={() => setCurrentPage(page)}
+                            className={`w-9 h-9 rounded-xl text-xs font-bold transition cursor-pointer ${
+                              currentPage === page
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200'
+                            }`}
+                          >
                             {page}
                           </button>
                         );
                       } else if (page === currentPage - 2 || page === currentPage + 2) {
-                        return <span key={page} className="text-gray-400 px-1">...</span>;
+                        return (
+                          <span key={page} className="text-gray-400 px-1">
+                            ...
+                          </span>
+                        );
                       }
                       return null;
                     })}
                   </div>
 
-                  <button onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))} disabled={currentPage === totalPages} className="inline-flex items-center gap-1 px-3 py-2 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-700 font-bold rounded-xl text-xs transition cursor-pointer">
+                  <button
+                    onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                    disabled={currentPage === totalPages}
+                    className="inline-flex items-center gap-1 px-3 py-2 bg-gray-100 hover:bg-gray-200 disabled:opacity-40 text-gray-700 font-bold rounded-xl text-xs transition cursor-pointer"
+                  >
                     ถัดไป <ChevronRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -857,6 +1314,214 @@ function JobsContent() {
         )}
       </div>
 
+      {/* ป็อปอัปยืนยัน "ซ่อมเสร็จ" (เส้นทางมาตรฐาน 3 หัวข้อ) */}
+      {completingJob && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 text-gray-900">
+          <form
+            onSubmit={handleConfirmStandardComplete}
+            className="bg-white rounded-2xl max-w-lg w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-gray-100"
+          >
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div>
+                <h4 className="text-base sm:text-lg font-bold text-gray-900">
+                  ยืนยันเข้าสู่สถานะ ซ่อมเสร็จ
+                </h4>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {completingJob.customerName || '-'} · {completingJob.category || '-'}
+                  {completingJob.brand?.name ? ` (${completingJob.brand.name})` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompletingJob(null)}
+                className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {modalError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-semibold">
+                {modalError}
+              </div>
+            )}
+
+            <div className="space-y-2.5">
+              <label
+                className={`flex items-start gap-3 p-3.5 rounded-xl border cursor-pointer transition ${
+                  selectedChoice === 'FULL_TEST_PASS'
+                    ? 'bg-emerald-50/70 border-emerald-500 ring-2 ring-emerald-500/20'
+                    : 'border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="standardCompletionChoice"
+                  checked={selectedChoice === 'FULL_TEST_PASS'}
+                  onChange={() => setSelectedChoice('FULL_TEST_PASS')}
+                  className="mt-1 text-emerald-600"
+                />
+                <div className="space-y-0.5">
+                  <div className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    1. Full test ผ่าน
+                  </div>
+                  <p className="text-xs text-gray-500">ทดสอบการทำงานครบถ้วนและผ่านเกณฑ์</p>
+                </div>
+              </label>
+
+              <label
+                className={`flex flex-col gap-2.5 p-3.5 rounded-xl border cursor-pointer transition ${
+                  selectedChoice === 'REPAIRED'
+                    ? 'bg-blue-50/70 border-blue-500 ring-2 ring-blue-500/20'
+                    : 'border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <input
+                    type="radio"
+                    name="standardCompletionChoice"
+                    checked={selectedChoice === 'REPAIRED'}
+                    onChange={() => setSelectedChoice('REPAIRED')}
+                    className="mt-1 text-blue-600"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                      <Wrench className="w-4 h-4 text-blue-600" />
+                      2. ซ่อม.
+                    </div>
+                    <p className="text-xs text-gray-500">บันทึกข้อมูลการซ่อมที่ดำเนินการ</p>
+                  </div>
+                </div>
+                {selectedChoice === 'REPAIRED' && (
+                  <div className="pl-7">
+                    <textarea
+                      rows={2}
+                      value={repairDetail}
+                      onChange={(e) => setRepairDetail(e.target.value)}
+                      placeholder="กรอกข้อมูลการซ่อม..."
+                      className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-medium text-gray-900 focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                )}
+              </label>
+
+              <label
+                className={`flex flex-col gap-2.5 p-3.5 rounded-xl border cursor-pointer transition ${
+                  selectedChoice === 'NEW_UNIT'
+                    ? 'bg-amber-50/70 border-amber-500 ring-2 ring-amber-500/20'
+                    : 'border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <input
+                    type="radio"
+                    name="standardCompletionChoice"
+                    checked={selectedChoice === 'NEW_UNIT'}
+                    onChange={() => setSelectedChoice('NEW_UNIT')}
+                    className="mt-1 text-amber-600"
+                  />
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-amber-600" />
+                      3. ให้เครื่องใหม่
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      ระบุ S/N เครื่องใหม่ที่ให้ลูกค้า (ไม่นับเครื่องเสียเป็นสต็อกเครื่องสำรอง)
+                    </p>
+                  </div>
+                </div>
+                {selectedChoice === 'NEW_UNIT' && (
+                  <div className="pl-7">
+                    <input
+                      type="text"
+                      value={newUnitSn}
+                      onChange={(e) => setNewUnitSn(e.target.value)}
+                      placeholder="กรอกข้อความ S/N เครื่องใหม่..."
+                      className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-gray-900 focus:border-amber-500 outline-none"
+                    />
+                  </div>
+                )}
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setCompletingJob(null)}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs sm:text-sm shadow-sm cursor-pointer"
+              >
+                ยืนยัน ซ่อมเสร็จ
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ป็อปอัป "สถานะ 11 — จัดส่งขนส่งพร้อมเลขพัสดุ" */}
+      {shippingJob && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 text-gray-900">
+          <form
+            onSubmit={handleConfirmStandardCloseStatus11}
+            className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-gray-100"
+          >
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <h4 className="text-base sm:text-lg font-bold text-gray-900">
+                สถานะ 11 — จัดส่งขนส่งพร้อมเลขพัสดุ
+              </h4>
+              <button
+                type="button"
+                onClick={() => setShippingJob(null)}
+                className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {shippingError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-semibold">
+                {shippingError}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs sm:text-sm font-bold text-gray-700">
+                เลขพัสดุ (Tracking Number) *
+              </label>
+              <input
+                type="text"
+                value={trackingInput}
+                onChange={(e) => setTrackingInput(e.target.value)}
+                placeholder="กรอกเลขพัสดุ..."
+                className="w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-gray-900 focus:border-blue-500 outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setShippingJob(null)}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs sm:text-sm shadow-sm cursor-pointer"
+              >
+                ยืนยันจัดส่ง (สถานะ 11)
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {isExportModalOpen && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl relative">
@@ -867,7 +1532,9 @@ function JobsContent() {
                   <div className="absolute inset-0 rounded-full border-4 border-blue-600 border-t-transparent animate-spin"></div>
                   <Loader2 className="w-5 h-5 text-blue-600 animate-pulse" />
                 </div>
-                <p className="text-xs sm:text-sm font-bold text-gray-600 animate-pulse">กำลังสร้างและดาวน์โหลดรายงาน...</p>
+                <p className="text-xs sm:text-sm font-bold text-gray-600 animate-pulse">
+                  กำลังสร้างและดาวน์โหลดรายงาน...
+                </p>
               </div>
             ) : (
               <>
@@ -875,7 +1542,10 @@ function JobsContent() {
                   <h3 className="text-lg font-black text-gray-900">
                     Export รายงาน ({exportBrand === 'deye' ? 'Deye/TMDA' : 'อื่นๆ'})
                   </h3>
-                  <button onClick={() => setIsExportModalOpen(false)} className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg">
+                  <button
+                    onClick={() => setIsExportModalOpen(false)}
+                    className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg"
+                  >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
@@ -883,16 +1553,68 @@ function JobsContent() {
                 <div className="space-y-3">
                   <label className="text-sm font-bold text-gray-700 block">ช่วงเวลา</label>
                   <div className="grid grid-cols-2 gap-2">
-                    <button type="button" onClick={() => setDatePreset('7days')} className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${datePreset === '7days' ? 'bg-blue-50 border-blue-500 text-blue-600' : 'border-gray-200 text-gray-700'}`}>ย้อนหลัง 7 วัน</button>
-                    <button type="button" onClick={() => setDatePreset('15days')} className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${datePreset === '15days' ? 'bg-blue-50 border-blue-500 text-blue-600' : 'border-gray-200 text-gray-700'}`}>ย้อนหลัง 15 วัน</button>
-                    <button type="button" onClick={() => setDatePreset('thisMonth')} className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${datePreset === 'thisMonth' ? 'bg-blue-50 border-blue-500 text-blue-600' : 'border-gray-200 text-gray-700'}`}>เดือนนี้</button>
-                    <button type="button" onClick={() => setDatePreset('lastMonth')} className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${datePreset === 'lastMonth' ? 'bg-blue-50 border-blue-500 text-blue-600' : 'border-gray-200 text-gray-700'}`}>เดือนที่แล้ว</button>
+                    <button
+                      type="button"
+                      onClick={() => setDatePreset('7days')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                        datePreset === '7days'
+                          ? 'bg-blue-50 border-blue-500 text-blue-600'
+                          : 'border-gray-200 text-gray-700'
+                      }`}
+                    >
+                      ย้อนหลัง 7 วัน
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDatePreset('15days')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                        datePreset === '15days'
+                          ? 'bg-blue-50 border-blue-500 text-blue-600'
+                          : 'border-gray-200 text-gray-700'
+                      }`}
+                    >
+                      ย้อนหลัง 15 วัน
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDatePreset('thisMonth')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                        datePreset === 'thisMonth'
+                          ? 'bg-blue-50 border-blue-500 text-blue-600'
+                          : 'border-gray-200 text-gray-700'
+                      }`}
+                    >
+                      เดือนนี้
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDatePreset('lastMonth')}
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                        datePreset === 'lastMonth'
+                          ? 'bg-blue-50 border-blue-500 text-blue-600'
+                          : 'border-gray-200 text-gray-700'
+                      }`}
+                    >
+                      เดือนที่แล้ว
+                    </button>
                   </div>
                 </div>
 
                 <div className="flex justify-end gap-2 pt-4 border-t border-gray-100">
-                  <button type="button" onClick={() => setIsExportModalOpen(false)} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">ยกเลิก</button>
-                  <button type="button" onClick={handleConfirmExport} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm">ดาวน์โหลดรายงาน Excel</button>
+                  <button
+                    type="button"
+                    onClick={() => setIsExportModalOpen(false)}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmExport}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm"
+                  >
+                    ดาวน์โหลดรายงาน Excel
+                  </button>
                 </div>
               </>
             )}
@@ -905,7 +1627,7 @@ function JobsContent() {
 
 export default function JobsPage() {
   return (
-    <Suspense 
+    <Suspense
       fallback={
         <div className="min-h-[70vh] w-full flex flex-col items-center justify-center space-y-3">
           <div className="relative w-12 h-12 flex items-center justify-center">

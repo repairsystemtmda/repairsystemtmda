@@ -379,6 +379,7 @@ export default function NewJobPage() {
   const backupFilteredBrands = brandsList.filter((b) => (b.category || "อินเวอร์เตอร์") === backupCategoryFilter);
 
   const isDirectLoanMode = initialStatus === "IN_USE_BACKUP";
+  const isClaimNewMachineMode = initialStatus === "CLAIM_NEW_MACHINE";
 
   return (
     <div className="min-h-screen bg-gray-50 py-4 px-2.5 sm:p-6 pb-24 w-full relative">
@@ -842,7 +843,7 @@ export default function NewJobPage() {
                   <div>
                     <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 flex items-center justify-between">
                       <span>
-                        {(category === "ออปติไมเซอร์" || initialStatus === "CLAIM_NEW_MACHINE")
+                        {isClaimNewMachineMode
                           ? "Serial Number (S/N) ตัวเก่าที่เสีย *"
                           : "Serial Number (S/N) *"}
                       </span>
@@ -888,7 +889,7 @@ export default function NewJobPage() {
                   </div>
                 )}
 
-                {(category === "ออปติไมเซอร์" || initialStatus === "CLAIM_NEW_MACHINE") && (
+                {isClaimNewMachineMode && (
                   <div>
                     <label className="block text-xs sm:text-sm font-semibold text-gray-700 mb-1.5 flex items-center justify-between">
                       <span>Serial Number (S/N) ตัวใหม่ที่เคลมให้ *</span>

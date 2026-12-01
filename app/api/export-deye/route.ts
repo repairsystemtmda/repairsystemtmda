@@ -5,6 +5,23 @@ import path from 'path';
 import fs from 'fs';
 import sharp from 'sharp';
 
+function isInverterCategory(category?: string | null): boolean {
+  const cat = (category || '').trim().toLowerCase();
+  if (!cat) return true;
+  if (cat.includes('แบตเตอรี่') || cat.includes('battery')) return false;
+  if (
+    cat.includes('ออปติไมเซอร์') ||
+    cat.includes('optimizer') ||
+    cat.includes('ไมโครอินเวอร์เตอร์') ||
+    cat.includes('micro') ||
+    cat.includes('ปั๊มน้ำ') ||
+    cat.includes('pump')
+  ) {
+    return false;
+  }
+  return cat.includes('อินเวอร์เตอร์') || cat.includes('inverter') || cat === 'inv';
+}
+
 export async function GET(request: Request) {
   try {
     const urlObj = new URL(request.url);
@@ -44,7 +61,7 @@ export async function GET(request: Request) {
     });
 
     // ดึง StockLogs ทั้งหมดแล้วกรองเฉพาะของเครื่องสำรอง
-    const backupDeviceIds = rawBackupDevices.map(d => d.id);
+    const backupDeviceIds = rawBackupDevices.map((d) => d.id);
     let backupStockLogs: any[] = [];
     try {
       const allStockLogs = await prisma.stockLog.findMany({
@@ -54,20 +71,23 @@ export async function GET(request: Request) {
           user: true,
         },
       });
-      backupStockLogs = allStockLogs.filter((log: any) => backupDeviceIds.includes(log.backupDeviceId));
+      backupStockLogs = allStockLogs.filter((log: any) =>
+        backupDeviceIds.includes(log.backupDeviceId)
+      );
     } catch (e) {
       backupStockLogs = [];
     }
 
     // รวม stockLogs เข้ากับ BackupDevice แต่ละตัว
-    const backupDevicesWithLogs = rawBackupDevices.map(dev => ({
+    const backupDevicesWithLogs = rawBackupDevices.map((dev) => ({
       ...dev,
       stockLogs: backupStockLogs.filter((log: any) => log.backupDeviceId === dev.id),
     }));
 
     // แปลง BackupDevice ให้มีโครงสร้างเทียบเท่า Job
-    const backupAsJobs = backupDevicesWithLogs.map(dev => ({
+    const backupAsJobs = backupDevicesWithLogs.map((dev) => ({
       id: dev.id,
+      category: dev.category,
       brand: dev.brand,
       backupDevice: dev,
       backupDeviceId: dev.id,
@@ -86,25 +106,32 @@ export async function GET(request: Request) {
     // รวมข้อมูลทั้งสองแหล่งเข้าด้วยกัน
     const combinedList = [...rawJobs, ...backupAsJobs];
 
-    // กรองเฉพาะแบรนด์ Deye หรือ TMDA และ "ต้องเคยมีประวัติการเบิกอะไหล่ (hasLogs)" เท่านั้น
-    const jobs = combinedList.filter(job => {
+    // กรองเฉพาะอินเวอร์เตอร์ของแบรนด์ Deye หรือ TMDA และ "ต้องเคยมีประวัติการเบิกอะไหล่ (hasLogs)" เท่านั้น
+    const jobs = combinedList.filter((job) => {
       const brandName = job.brand?.name || job.backupDevice?.brand?.name;
       const isDeyeOrTmda = brandName === 'Deye' || brandName === 'TMDA';
-      
+      const categoryVal = (job as any).category || job.backupDevice?.category;
+      const isInverter = isInverterCategory(categoryVal);
+
       const validLogs = job.stockLogs
-        ? job.stockLogs.filter((log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0))
+        ? job.stockLogs.filter(
+            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
+          )
         : [];
-      
+
       const hasLogs = validLogs.length > 0;
       const hasSerial = job.serialNumber || job.backupDevice?.serialNumber;
-      
-      return isDeyeOrTmda && hasSerial && hasLogs;
+
+      return isDeyeOrTmda && isInverter && hasSerial && hasLogs;
     });
 
     const workbook = new ExcelJS.Workbook();
 
     // ฟังก์ชัน getImageBuffer: อ่าน EXIF และหมุนภาพออโต้ตามจริง
-    const getImageBuffer = async (imgPath: string | null, isNameplate: boolean = false): Promise<Buffer | null> => {
+    const getImageBuffer = async (
+      imgPath: string | null,
+      isNameplate: boolean = false
+    ): Promise<Buffer | null> => {
       if (!imgPath || imgPath === '-') return null;
       try {
         let buffer: Buffer | null = null;
@@ -159,7 +186,11 @@ export async function GET(request: Request) {
       return null;
     };
 
-    const getProportionalSize = async (buffer: Buffer, maxWidth: number, maxHeight: number) => {
+    const getProportionalSize = async (
+      buffer: Buffer,
+      maxWidth: number,
+      maxHeight: number
+    ) => {
       const metadata = await sharp(buffer).metadata();
       const origWidth = metadata.width || maxWidth;
       const origHeight = metadata.height || maxHeight;
@@ -196,12 +227,12 @@ export async function GET(request: Request) {
       'Inverter Model*\n逆变器型号',
       'Inverter Specification\n逆变器规格',
       'Fault Problem Description*\n故障问题描述',
-      'PCBA Serial Number*\n板子编码',
+      'Produt SN*\n板子编码',
       'Repair Content*\n维修内容',
       'Fault Location*\n故障位置（位号）',
       'Responsible Party*\n责任方',
       'Repair Personnel*\n维修员',
-      'Remark\n备注'
+      'Remark\n备注',
     ];
     ws1.addRow(headers1);
     const headerRow1 = ws1.getRow(2);
@@ -212,7 +243,12 @@ export async function GET(request: Request) {
       cell.font = { name: 'Calibri', size: 10, bold: true };
       cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
-      cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+      cell.border = {
+        top: { style: 'thin' },
+        bottom: { style: 'thin' },
+        left: { style: 'thin' },
+        right: { style: 'thin' },
+      };
     }
 
     ws1.columns = [
@@ -234,10 +270,10 @@ export async function GET(request: Request) {
     let rowSeq1 = 1;
     for (const job of jobs) {
       const customer = job.brand?.name || job.backupDevice?.brand?.name || 'Deye';
-      const repairDate = job.closedAt 
-        ? new Date(job.closedAt).toLocaleDateString('en-GB') 
+      const repairDate = job.closedAt
+        ? new Date(job.closedAt).toLocaleDateString('en-GB')
         : new Date(job.createdAt).toLocaleDateString('en-GB');
-      
+
       const inverterId = job.serialNumber || job.backupDevice?.serialNumber || '-';
       const model = job.model || job.backupDevice?.model || '-';
       const productNo = job.productNo || job.backupDevice?.productNo || '-';
@@ -246,31 +282,39 @@ export async function GET(request: Request) {
       const fault = 'Not working';
       const location = (job as any).faultLocation || 'LCD';
       const party = (job as any).responsibleParty || 'TMDA';
-      
+
       const validLogs = job.stockLogs
-        ? job.stockLogs.filter((log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0))
+        ? job.stockLogs.filter(
+            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
+          )
         : [];
 
       const technicianFromLog = validLogs.find((log: any) => log.user?.name)?.user?.name;
-      const personnel = technicianFromLog || (job as any).technician || (job as any).repairPersonnel || 'Arnon';
-      
+      const personnel =
+        technicianFromLog || (job as any).technician || (job as any).repairPersonnel || 'Arnon';
+
       const remark = job.backupDeviceId ? 'Backup Device Repair' : '';
 
-      const content = validLogs.map((log: any) => log.sparePart?.boardType || log.sparePart?.category || log.sparePart?.name || '-').join('/');
+      const content = validLogs
+        .map(
+          (log: any) =>
+            log.sparePart?.boardType || log.sparePart?.category || log.sparePart?.name || '-'
+        )
+        .join('/');
 
       const r = ws1.addRow({
-        no: rowSeq1++, 
-        customer, 
-        date: repairDate, 
-        inverterId, 
-        model, 
+        no: rowSeq1++,
+        customer,
+        date: repairDate,
+        inverterId,
+        model,
         spec,
-        fault, 
-        pcbaSn: productNo, 
-        content, 
-        location, 
-        party, 
-        personnel, 
+        fault,
+        pcbaSn: productNo,
+        content,
+        location,
+        party,
+        personnel,
         remark,
       });
       r.height = 20;
@@ -278,13 +322,21 @@ export async function GET(request: Request) {
         const cell = r.getCell(col);
         cell.font = { name: 'Calibri', size: 10 };
         cell.alignment = { vertical: 'middle', horizontal: 'center' };
-        cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+        cell.border = {
+          top: { style: 'thin' },
+          bottom: { style: 'thin' },
+          left: { style: 'thin' },
+          right: { style: 'thin' },
+        };
       }
     }
 
     const lastDataRow1 = ws1.rowCount;
     if (lastDataRow1 >= 2) {
-      ws1.autoFilter = { from: { row: 2, column: 1 }, to: { row: lastDataRow1, column: 13 } };
+      ws1.autoFilter = {
+        from: { row: 2, column: 1 },
+        to: { row: lastDataRow1, column: 13 },
+      };
     }
 
     // ==========================================
@@ -292,16 +344,23 @@ export async function GET(request: Request) {
     // ==========================================
     const ws2 = workbook.addWorksheet('Fault Photo Recording');
 
-    const maxLogs = Math.max(1, ...jobs.map(j => {
-      const validLogs = j.stockLogs ? j.stockLogs.filter((log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)) : [];
-      return validLogs.length > 0 ? validLogs.length : 1;
-    }));
-    const totalCols = 2 + (maxLogs * 2);
+    const maxLogs = Math.max(
+      1,
+      ...jobs.map((j) => {
+        const validLogs = j.stockLogs
+          ? j.stockLogs.filter(
+              (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
+            )
+          : [];
+        return validLogs.length > 0 ? validLogs.length : 1;
+      })
+    );
+    const totalCols = 2 + maxLogs * 2;
 
     ws2.getColumn(1).width = 8;
-    ws2.getColumn(2).width = 24; 
+    ws2.getColumn(2).width = 24;
     for (let c = 3; c <= totalCols; c++) {
-      ws2.getColumn(c).width = 26; 
+      ws2.getColumn(c).width = 26;
     }
 
     const headers2: string[] = ['NO.', 'Nameplate\n(铭牌)'];
@@ -314,7 +373,7 @@ export async function GET(request: Request) {
     headerRow2.height = 30;
 
     for (let i = 0; i < maxLogs; i++) {
-      const c1 = 3 + (i * 2);
+      const c1 = 3 + i * 2;
       const c2 = c1 + 1;
       ws2.mergeCells(1, c1, 1, c2);
     }
@@ -324,25 +383,43 @@ export async function GET(request: Request) {
       cell.font = { name: 'Calibri', size: 10, bold: true };
       cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
-      cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+      cell.border = {
+        top: { style: 'thin' },
+        bottom: { style: 'thin' },
+        left: { style: 'thin' },
+        right: { style: 'thin' },
+      };
     }
 
     let photoSeq = 1;
     for (const job of jobs) {
       const inverterId = job.serialNumber || job.backupDevice?.serialNumber || '-';
       const productNo = job.productNo || job.backupDevice?.productNo || '-';
-      
+
       const imagesList = job.images || [];
-      const nonBoardImages = imagesList.filter((img: any) => !img.stockLogId && img.type !== 'DUAL_IMAGE');
+      const nonBoardImages = imagesList.filter(
+        (img: any) => !img.stockLogId && img.type !== 'DUAL_IMAGE'
+      );
 
-      const nameplatePath = 
-        (job as any).imageUrl || 
-        (job as any).backupDevice?.imageUrl || 
-        nonBoardImages.find((img: any) => img.type === 'NAMEPLATE' || img.category === 'nameplate' || img.type === 'BACKUP' || img.type === 'SERIAL')?.url ||
+      const nameplatePath =
+        (job as any).imageUrl ||
+        (job as any).backupDevice?.imageUrl ||
+        nonBoardImages.find(
+          (img: any) =>
+            img.type === 'NAMEPLATE' ||
+            img.category === 'nameplate' ||
+            img.type === 'BACKUP' ||
+            img.type === 'SERIAL'
+        )?.url ||
         nonBoardImages[0]?.url ||
-        imagesList[0]?.url || null;
+        imagesList[0]?.url ||
+        null;
 
-      const validLogs = job.stockLogs ? job.stockLogs.filter((log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)) : [];
+      const validLogs = job.stockLogs
+        ? job.stockLogs.filter(
+            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
+          )
+        : [];
       const logs = validLogs.length > 0 ? validLogs : [null];
 
       const r1 = ws2.rowCount + 1;
@@ -351,8 +428,8 @@ export async function GET(request: Request) {
       ws2.addRow([]);
       ws2.addRow([]);
 
-      ws2.getRow(r1).height = 30;  
-      ws2.getRow(r2).height = 140; 
+      ws2.getRow(r1).height = 30;
+      ws2.getRow(r2).height = 140;
 
       ws2.mergeCells(`A${r1}:A${r2}`);
       const cellA = ws2.getCell(`A${r1}`);
@@ -360,7 +437,7 @@ export async function GET(request: Request) {
       cellA.alignment = { vertical: 'middle', horizontal: 'center' };
       cellA.font = { name: 'Calibri', size: 10, bold: true };
 
-      const nameplateHeader = `Inverter ID: ${inverterId}\nPCBA SN: ${productNo}`;
+      const nameplateHeader = `Inverter ID: ${inverterId}\nProdut SN: ${productNo}`;
       const cellB1 = ws2.getCell(r1, 2);
       cellB1.value = nameplateHeader;
       cellB1.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
@@ -369,25 +446,29 @@ export async function GET(request: Request) {
       if (nameplatePath) {
         const buf = await getImageBuffer(nameplatePath, true);
         if (buf) {
-          // 🌟 ปรับลดขนาดลงมานิดหน่อย (maxWidth: 180, maxHeight: 125) โดยรักษาสัดส่วนเดิมไว้ และจัดตำแหน่งกึ่งกลางตามปกติ
           const proportionalSize = await getProportionalSize(buf, 180, 125);
           const imgId = workbook.addImage({ buffer: buf as any, extension: 'jpeg' });
-          ws2.addImage(imgId, { 
-            tl: { col: 1.1, row: (r2 - 1) + 0.05 }, 
-            ext: proportionalSize 
+          ws2.addImage(imgId, {
+            tl: { col: 1.1, row: r2 - 1 + 0.05 },
+            ext: proportionalSize,
           });
         }
       }
 
       for (let i = 0; i < maxLogs; i++) {
-        const startCol = 3 + (i * 2);
+        const startCol = 3 + i * 2;
         const col1 = startCol;
         const col2 = startCol + 1;
 
         const log = logs[i] || null;
         const sp = log?.sparePart as any;
         const boardSn = sp
-          ? (sp.boardSerialNumber || sp.boardModelCode || sp.qrModelCode || sp.code || sp.serialNumber || '-')
+          ? sp.boardSerialNumber ||
+            sp.boardModelCode ||
+            sp.qrModelCode ||
+            sp.code ||
+            sp.serialNumber ||
+            '-'
           : '-';
 
         const fullBoardPath = log?.images?.[0]?.url || null;
@@ -407,9 +488,9 @@ export async function GET(request: Request) {
             if (buf) {
               const proportionalSize = await getProportionalSize(buf, 205, 135);
               const imgId = workbook.addImage({ buffer: buf as any, extension: 'jpeg' });
-              ws2.addImage(imgId, { 
-                tl: { col: (col1 - 1) + 0.08, row: (r2 - 1) + 0.05 }, 
-                ext: proportionalSize 
+              ws2.addImage(imgId, {
+                tl: { col: col1 - 1 + 0.08, row: r2 - 1 + 0.05 },
+                ext: proportionalSize,
               });
             }
           }
@@ -418,9 +499,9 @@ export async function GET(request: Request) {
             if (buf) {
               const proportionalSize = await getProportionalSize(buf, 205, 135);
               const imgId = workbook.addImage({ buffer: buf as any, extension: 'jpeg' });
-              ws2.addImage(imgId, { 
-                tl: { col: (col2 - 1) + 0.08, row: (r2 - 1) + 0.05 }, 
-                ext: proportionalSize 
+              ws2.addImage(imgId, {
+                tl: { col: col2 - 1 + 0.08, row: r2 - 1 + 0.05 },
+                ext: proportionalSize,
               });
             }
           }
@@ -430,10 +511,19 @@ export async function GET(request: Request) {
       for (let rowIdx = r1; rowIdx <= r2; rowIdx++) {
         for (let colIdx = 1; colIdx <= totalCols; colIdx++) {
           const cell = ws2.getCell(rowIdx, colIdx);
-          cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
-          
+          cell.border = {
+            top: { style: 'thin' },
+            bottom: { style: 'thin' },
+            left: { style: 'thin' },
+            right: { style: 'thin' },
+          };
+
           if (rowIdx === r1 && colIdx > 1) {
-            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: 'FFD9E1F2' },
+            };
           }
         }
       }
@@ -446,65 +536,89 @@ export async function GET(request: Request) {
     // ==========================================
     const ws3 = workbook.addWorksheet('Sheet3');
 
-    ws3.addRow(['NO.', 'Brand', 'Model', 'Content', 'SN']);
+    ws3.addRow(['NO.', 'Brand', 'Model', 'Inverter ID', 'Produt SN', 'Content', 'SN']);
 
-    ws3.getColumn(1).width = 8;  
-    ws3.getColumn(2).width = 16; 
-    ws3.getColumn(3).width = 28; 
-    ws3.getColumn(4).width = 36; 
-    ws3.getColumn(5).width = 22; 
+    ws3.getColumn(1).width = 8;
+    ws3.getColumn(2).width = 16;
+    ws3.getColumn(3).width = 28;
+    ws3.getColumn(4).width = 22;
+    ws3.getColumn(5).width = 22;
+    ws3.getColumn(6).width = 36;
+    ws3.getColumn(7).width = 22;
 
     const headerRow3 = ws3.getRow(1);
     headerRow3.height = 25;
-    for (let c = 1; c <= 5; c++) {
+    for (let c = 1; c <= 7; c++) {
       const cell = headerRow3.getCell(c);
       cell.font = { name: 'Calibri', size: 11, bold: true };
       cell.alignment = { vertical: 'middle', horizontal: 'center' };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
-      cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+      cell.border = {
+        top: { style: 'thin' },
+        bottom: { style: 'thin' },
+        left: { style: 'thin' },
+        right: { style: 'thin' },
+      };
     }
 
     let rowSeq3 = 1;
     for (const job of jobs) {
       const brand = job.brand?.name || job.backupDevice?.brand?.name || 'Deye';
       const model = job.model || job.backupDevice?.model || '-';
+      const inverterId = job.serialNumber || job.backupDevice?.serialNumber || '-';
+      const produtSn = job.productNo || job.backupDevice?.productNo || '-';
 
-      const validLogs = job.stockLogs ? job.stockLogs.filter((log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)) : [];
+      const validLogs = job.stockLogs
+        ? job.stockLogs.filter(
+            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
+          )
+        : [];
       const logs = validLogs.length > 0 ? validLogs : [null];
-      
+
       const startRow = ws3.rowCount + 1;
       const endRow = startRow + logs.length - 1;
 
       for (let i = 0; i < logs.length; i++) {
         const log = logs[i];
-        const content = log?.sparePart 
-          ? (log.sparePart.boardType || log.sparePart.category || log.sparePart.name || '-')
+        const content = log?.sparePart
+          ? log.sparePart.boardType || log.sparePart.category || log.sparePart.name || '-'
           : '-';
 
         const sp = log?.sparePart as any;
         const sn = sp
-          ? (sp.boardSerialNumber || sp.boardModelCode || sp.qrModelCode || sp.code || sp.serialNumber || '-')
+          ? sp.boardSerialNumber ||
+            sp.boardModelCode ||
+            sp.qrModelCode ||
+            sp.code ||
+            sp.serialNumber ||
+            '-'
           : '-';
 
-        const r = ws3.addRow([rowSeq3, brand, model, content, sn]);
+        const r = ws3.addRow([rowSeq3, brand, model, inverterId, produtSn, content, sn]);
         r.height = 20;
 
-        for (let colIdx = 1; colIdx <= 5; colIdx++) {
+        for (let colIdx = 1; colIdx <= 7; colIdx++) {
           const cell = r.getCell(colIdx);
           cell.font = { name: 'Calibri', size: 10 };
           cell.alignment = { vertical: 'middle', horizontal: 'center' };
-          cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
+          cell.border = {
+            top: { style: 'thin' },
+            bottom: { style: 'thin' },
+            left: { style: 'thin' },
+            right: { style: 'thin' },
+          };
         }
       }
 
       if (endRow > startRow) {
-        ws3.mergeCells(`A${startRow}:A${endRow}`);
-        ws3.mergeCells(`B${startRow}:B${endRow}`);
-        ws3.mergeCells(`C${startRow}:C${endRow}`);
-
-        ws3.getCell(`A${startRow}`).alignment = { vertical: 'middle', horizontal: 'center' };
-        ws3.getCell(`B${startRow}`).alignment = { vertical: 'middle', horizontal: 'center' };
-        ws3.getCell(`C${startRow}`).alignment = { vertical: 'middle', horizontal: 'center' };
+        const mergeCols = ['A', 'B', 'C', 'D', 'E'];
+        for (const colLetter of mergeCols) {
+          ws3.mergeCells(`${colLetter}${startRow}:${colLetter}${endRow}`);
+          ws3.getCell(`${colLetter}${startRow}`).alignment = {
+            vertical: 'middle',
+            horizontal: 'center',
+          };
+        }
       }
 
       rowSeq3++;
@@ -512,7 +626,10 @@ export async function GET(request: Request) {
 
     const lastDataRow3 = ws3.rowCount;
     if (lastDataRow3 >= 1) {
-      ws3.autoFilter = { from: { row: 1, column: 1 }, to: { row: lastDataRow3, column: 5 } };
+      ws3.autoFilter = {
+        from: { row: 1, column: 1 },
+        to: { row: lastDataRow3, column: 7 },
+      };
     }
 
     const buffer = await workbook.xlsx.writeBuffer();
@@ -521,10 +638,10 @@ export async function GET(request: Request) {
       status: 200,
       headers: {
         'Content-Disposition': `attachment; filename="Warranty_Claim_Report_${Date.now()}.xlsx"`,
-        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Type':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       },
     });
-
   } catch (error) {
     console.error('Export Excel Error:', error);
     return NextResponse.json({ error: 'Failed to export excel' }, { status: 500 });
