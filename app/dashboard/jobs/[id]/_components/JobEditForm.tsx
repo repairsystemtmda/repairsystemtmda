@@ -2,20 +2,20 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { 
-  Edit3, 
-  CheckCircle2, 
-  X, 
-  Trash2, 
-  Image as ImageIcon, 
-  Camera, 
-  User, 
-  Phone, 
-  Tag, 
-  Cpu, 
-  FileText, 
-  Layers, 
-  Box, 
+import {
+  Edit3,
+  CheckCircle2,
+  X,
+  Trash2,
+  Image as ImageIcon,
+  Camera,
+  User,
+  Phone,
+  Tag,
+  Cpu,
+  FileText,
+  Layers,
+  Box,
   AlertCircle,
   Wifi,
   ChevronLeft,
@@ -25,33 +25,34 @@ import {
   RotateCw,
   Download,
   Loader2,
-  Search
+  Search,
 } from 'lucide-react';
+import { useLanguage } from '@/context/LanguageContext';
 
-const CLEANED_STATUS_OPTIONS = [
-  { value: 'PENDING', label: '1. PENDING - รอดำเนินการ' },
-  { value: 'DIAGNOSE', label: '2. DIAGNOSE - กำลังประเมินอาการ' },
-  { value: 'WAITING_FOR_APPROVAL', label: '3. WAITING_FOR_APPROVAL - รอลูกค้าอนุมัติราคา' },
-  { value: 'IN_REPAIR', label: '4. IN_REPAIR - กำลังซ่อมบำรุง' },
-  { value: 'SWAPPED_BACKUP_DEVICE', label: '5. SWAPPED_BACKUP_DEVICE - ยืมเครื่องสำรองระหว่างซ่อม' },
-  { value: 'WAITING_DEYE_SEND', label: '6. WAIT_DEYE_SEND - รอส่งศูนย์ Deye' },
-  { value: 'SENT_TO_DEYE', label: '7. SENT_TO_DEYE - ส่งเครื่องไป Deye แล้ว' },
-  { value: 'COMPLETED_BY_DEYE', label: '8. COMPLETED_BY_DEYE - Deye ซ่อมเสร็จส่งกลับมาแล้ว' },
-  { value: 'COMPLETED', label: '9. COMPLETED - ซ่อมเสร็จสิ้น (รอส่งมอบ)' },
-  { value: 'RETURNED_CUSTOMER_PICKUP', label: '10. RETURNED_CUSTOMER_PICKUP - ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)' },
-  { value: 'RETURNED_SHIPPED', label: '11. RETURNED_SHIPPED - ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)' },
-  { value: 'RETURN_BACKUP_AND_DELIVER', label: '12. RETURN_BACKUP_AND_DELIVER - คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า' },
-  { value: 'SWAPPED_PERMANENT', label: '13. SWAPPED_PERMANENT - สลับเปลี่ยนเครื่องสำรองให้ถาวร' },
-  { value: 'CLAIM_NEW_MACHINE', label: '14. CLAIM_NEW_MACHINE - เคลมเครื่องใหม่' },
-  { value: 'CANCELLED', label: '15. CANCELLED - ยกเลิกใบงาน' },
+const CLEANED_STATUS_META: Array<{ value: string; num: string; th: string; en: string }> = [
+  { value: 'PENDING', num: '1', th: 'รอดำเนินการ', en: 'Pending' },
+  { value: 'DIAGNOSE', num: '2', th: 'กำลังประเมินอาการ', en: 'Diagnosing' },
+  { value: 'WAITING_FOR_APPROVAL', num: '3', th: 'รอลูกค้าอนุมัติราคา', en: 'Awaiting Price Approval' },
+  { value: 'IN_REPAIR', num: '4', th: 'กำลังซ่อมบำรุง', en: 'In Repair' },
+  { value: 'SWAPPED_BACKUP_DEVICE', num: '5', th: 'ยืมเครื่องสำรองระหว่างซ่อม', en: 'Using Loaner Unit' },
+  { value: 'WAITING_DEYE_SEND', num: '6', th: 'รอส่งศูนย์ Deye', en: 'Pending Deye Send' },
+  { value: 'SENT_TO_DEYE', num: '7', th: 'ส่งเครื่องไป Deye แล้ว', en: 'Sent to Deye' },
+  { value: 'COMPLETED_BY_DEYE', num: '8', th: 'Deye ซ่อมเสร็จส่งกลับมาแล้ว', en: 'Deye Repaired & Returned' },
+  { value: 'COMPLETED', num: '9', th: 'ซ่อมเสร็จสิ้น (รอส่งมอบ)', en: 'Completed (Pending Return)' },
+  { value: 'RETURNED_CUSTOMER_PICKUP', num: '10', th: 'ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)', en: 'Returned (Customer Pickup)' },
+  { value: 'RETURNED_SHIPPED', num: '11', th: 'ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)', en: 'Returned (Shipped)' },
+  { value: 'RETURN_BACKUP_AND_DELIVER', num: '12', th: 'คืนเครื่องสำรอง + ส่งมอบเครื่องลูกค้า', en: 'Loaner Returned & Delivered' },
+  { value: 'SWAPPED_PERMANENT', num: '13', th: 'สลับเปลี่ยนเครื่องสำรองให้ถาวร', en: 'Permanent Loaner Swap' },
+  { value: 'CLAIM_NEW_MACHINE', num: '14', th: 'เคลมเครื่องใหม่', en: 'New Unit Claim' },
+  { value: 'CANCELLED', num: '15', th: 'ยกเลิกใบงาน', en: 'Cancelled' },
 ];
 
-const FIXED_CATEGORIES = [
-  'อินเวอร์เตอร์',
-  'ออปติไมเซอร์',
-  'ไมโครอินเวอร์เตอร์',
-  'แบตเตอรี่',
-  'อินเวอร์เตอร์ปั๊มน้ำ'
+const FIXED_CATEGORY_META: Array<{ th: string; en: string }> = [
+  { th: 'อินเวอร์เตอร์', en: 'Inverter' },
+  { th: 'ออปติไมเซอร์', en: 'Optimizer' },
+  { th: 'ไมโครอินเวอร์เตอร์', en: 'Microinverter' },
+  { th: 'แบตเตอรี่', en: 'Battery' },
+  { th: 'อินเวอร์เตอร์ปั๊มน้ำ', en: 'Water Pump Inverter' },
 ];
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
@@ -137,6 +138,23 @@ const uploadCompressedImageToSupabase = async (file: File, jobId: string, prefix
 };
 
 export default function JobEditForm({ job, brands, categories = [], backupDevices, statusLabels = {}, updateJobAction }: any) {
+  const { locale, t } = useLanguage();
+  const dateLocale = locale === 'en' ? 'en-US' : 'th-TH';
+
+  const cleanedStatusOptions = CLEANED_STATUS_META.map((item) => ({
+    value: item.value,
+    label: `${item.num}. ${item.value} - ${t(item.th, item.en)}`,
+  }));
+
+  const getCategoryDisplayName = (cat: string) => {
+    if (!cat) return '';
+    const found = FIXED_CATEGORY_META.find((c) => c.th === cat || c.en.toLowerCase() === cat.toLowerCase());
+    if (found) return t(found.th, found.en);
+    const lower = cat.trim().toLowerCase();
+    if (lower === 'inverter' || lower === 'inv') return t('อินเวอร์เตอร์', 'Inverter');
+    return cat;
+  };
+
   const [isEditing, setIsEditing] = useState(false);
   const [selectedStatus, setSelectedStatus] = useState(job.status);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -155,20 +173,25 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     const finishedStatuses = [
-      'COMPLETED', 
+      'COMPLETED',
       'COMPLETED_BY_DEYE',
-      'RETURNED_CUSTOMER_PICKUP', 
-      'RETURNED_SHIPPED', 
-      'RETURN_BACKUP_AND_DELIVER', 
-      'SWAPPED_PERMANENT'
+      'RETURNED_CUSTOMER_PICKUP',
+      'RETURNED_SHIPPED',
+      'RETURN_BACKUP_AND_DELIVER',
+      'SWAPPED_PERMANENT',
     ];
-    
+
     const isFinishedStatus = finishedStatuses.includes(selectedStatus);
     const hasWithdrawnParts = job.stockLogs && job.stockLogs.length > 0;
 
     if (isFinishedStatus && !hasWithdrawnParts) {
       e.preventDefault();
-      alert('⚠️ ไม่สามารถเปลี่ยนสถานะเป็น "ซ่อมเสร็จสิ้น" หรือสถานะส่งมอบได้ เนื่องจากยังไม่มีประวัติการเบิกอะไหล่ กรุณาเบิกอะไหล่อย่างน้อย 1 รายการก่อนครับ');
+      alert(
+        t(
+          '⚠️ ไม่สามารถเปลี่ยนสถานะเป็น "ซ่อมเสร็จสิ้น" หรือสถานะส่งมอบได้ เนื่องจากยังไม่มีประวัติการเบิกอะไหล่ กรุณาเบิกอะไหล่อย่างน้อย 1 รายการก่อนครับ',
+          '⚠️ Cannot change status to "Completed" or delivery status because there is no spare parts log yet. Please issue at least 1 spare part first.'
+        )
+      );
       return;
     }
 
@@ -237,7 +260,12 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     } catch (err) {
       console.error('Failed to compress/upload images on client:', err);
       setIsSubmitting(false);
-      alert('เกิดข้อผิดพลาดในการย่อหรืออัปโหลดรูปภาพ กรุณาลองใหม่อีกครั้งครับ');
+      alert(
+        t(
+          'เกิดข้อผิดพลาดในการย่อหรืออัปโหลดรูปภาพ กรุณาลองใหม่อีกครั้งครับ',
+          'An error occurred while compressing or uploading images. Please try again.'
+        )
+      );
     }
   };
 
@@ -282,22 +310,20 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     (dev: any) => String(dev.id) === String(selectedBackupDeviceId)
   );
 
-  const filteredBrands = brands?.filter((b: any) => {
-    if (
-      String(b.id) === String(selectedBrandId) ||
-      String(b.id) === String(job.brandId)
-    ) {
-      return true;
-    }
-    if (!selectedCategory) return true;
-    const hasCategoryBinding = Boolean(b.category || b.categoryName || b.categoryId);
-    if (!hasCategoryBinding) return true;
-    return (
-      b.category === selectedCategory ||
-      b.categoryName === selectedCategory ||
-      String(b.categoryId) === String(selectedCategory)
-    );
-  }) || [];
+  const filteredBrands =
+    brands?.filter((b: any) => {
+      if (String(b.id) === String(selectedBrandId) || String(b.id) === String(job.brandId)) {
+        return true;
+      }
+      if (!selectedCategory) return true;
+      const hasCategoryBinding = Boolean(b.category || b.categoryName || b.categoryId);
+      if (!hasCategoryBinding) return true;
+      return (
+        b.category === selectedCategory ||
+        b.categoryName === selectedCategory ||
+        String(b.categoryId) === String(selectedCategory)
+      );
+    }) || [];
 
   const currentBrand = brands?.find((b: any) => b.id === job.brandId);
   const brandName = job.brand?.name || currentBrand?.name || '';
@@ -335,7 +361,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     if (e.target.files) {
       const filesArray = Array.from(e.target.files);
       setOtherFilesState((prev) => [...prev, ...filesArray]);
-      setNewOtherPreviews((prev) => [...prev, ...filesArray.map(f => URL.createObjectURL(f))]);
+      setNewOtherPreviews((prev) => [...prev, ...filesArray.map((f) => URL.createObjectURL(f))]);
     }
   };
 
@@ -353,10 +379,10 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
   const getSafeImageUrl = (url: string) => {
     if (!url || typeof url !== 'string') return '';
     if (
-      url.startsWith('data:image/') || 
-      url.startsWith('http://') || 
-      url.startsWith('https://') || 
-      url.startsWith('blob:') || 
+      url.startsWith('data:image/') ||
+      url.startsWith('http://') ||
+      url.startsWith('https://') ||
+      url.startsWith('blob:') ||
       url.startsWith('/')
     ) {
       return url;
@@ -364,38 +390,51 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     return `/uploads/${url}`;
   };
 
-  const allJobImages = job.images && job.images.length > 0 
-    ? job.images.filter((img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== '') 
-    : [];
-  
+  const allJobImages =
+    job.images && job.images.length > 0
+      ? job.images.filter((img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== '')
+      : [];
+
   const nonStockImages = allJobImages.filter((img: any) => {
     if (img.stockLogId) return false;
-    const isInStockLog = job.stockLogs?.some((log: any) => 
+    const isInStockLog = job.stockLogs?.some((log: any) =>
       log.images?.some((logImg: any) => logImg.id === img.id || logImg.url === img.url)
     );
     return !isInStockLog;
   });
 
   const explicitNameplate = nonStockImages.filter((img: any) => {
-    const t = (img.type || '').toLowerCase();
-    const c = (img.category || '').toLowerCase();
-    return t.includes('nameplate') || c.includes('nameplate') || img.isNameplate === true || t.includes('serial') || c.includes('serial');
+    const tType = (img.type || '').toLowerCase();
+    const cCat = (img.category || '').toLowerCase();
+    return (
+      tType.includes('nameplate') ||
+      cCat.includes('nameplate') ||
+      img.isNameplate === true ||
+      tType.includes('serial') ||
+      cCat.includes('serial')
+    );
   });
 
-  const finalNameplateImages = explicitNameplate.length > 0 
-    ? explicitNameplate 
-    : (nonStockImages.length > 0 && !nonStockImages.some((img: any) => img.type && img.type.trim() !== '')) 
-      ? [nonStockImages[0]] 
-      : [];
+  const finalNameplateImages =
+    explicitNameplate.length > 0
+      ? explicitNameplate
+      : nonStockImages.length > 0 && !nonStockImages.some((img: any) => img.type && img.type.trim() !== '')
+        ? [nonStockImages[0]]
+        : [];
 
   const finalOtherImages = nonStockImages.filter((img: any) => {
     if (!img || !img.url || typeof img.url !== 'string' || img.url.trim() === '') {
       return false;
     }
-    const t = (img.type || '').toLowerCase();
-    const c = (img.category || '').toLowerCase();
-    const isNameplate = t.includes('nameplate') || c.includes('nameplate') || img.isNameplate === true || t.includes('serial') || c.includes('serial');
-    
+    const tType = (img.type || '').toLowerCase();
+    const cCat = (img.category || '').toLowerCase();
+    const isNameplate =
+      tType.includes('nameplate') ||
+      cCat.includes('nameplate') ||
+      img.isNameplate === true ||
+      tType.includes('serial') ||
+      cCat.includes('serial');
+
     if (explicitNameplate.length > 0) {
       return !isNameplate;
     } else {
@@ -410,20 +449,27 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     if (!isInvt) {
       finalNameplateImages.forEach((img: any) => {
         const u = getSafeImageUrl(img.url);
-        if (u) list.push({ url: u, label: 'รูปถ่ายเนมเพลท' });
+        if (u) list.push({ url: u, label: t('รูปถ่ายเนมเพลท', 'Nameplate Photo') });
       });
     }
     finalOtherImages.forEach((img: any) => {
       const u = getSafeImageUrl(img.url);
-      if (u) list.push({ url: u, label: 'รูปสภาพเครื่อง / หลักฐานอื่นๆ' });
+      if (u) list.push({ url: u, label: t('รูปสภาพเครื่อง / หลักฐานอื่นๆ', 'Unit Condition / Other Proof') });
     });
     sparePartLogs.forEach((log: any) => {
       if (log.images) {
-        log.images.filter((img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== '').forEach((img: any, idx: number) => {
-          const u = getSafeImageUrl(img.url);
-          const imgTypeLabel = idx === 0 ? 'บอร์ดตัวเก่าเต็มใบ' : 'QR Code / S/N';
-          if (u) list.push({ url: u, label: `หลักฐานการเบิก: ${log.sparePart?.name || 'อะไหล่'} (${imgTypeLabel})` });
-        });
+        log.images
+          .filter((img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== '')
+          .forEach((img: any, idx: number) => {
+            const u = getSafeImageUrl(img.url);
+            const imgTypeLabel = idx === 0 ? t('บอร์ดตัวเก่าเต็มใบ', 'Full Old Board') : t('QR Code / S/N', 'QR Code / S/N');
+            if (u) {
+              list.push({
+                url: u,
+                label: `${t('หลักฐานการเบิก', 'Issue Proof')}: ${log.sparePart?.name || t('อะไหล่', 'Spare Part')} (${imgTypeLabel})`,
+              });
+            }
+          });
       }
     });
     return list;
@@ -432,7 +478,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
   const openGalleryAt = (imageUrl: string) => {
     const allItems = collectAllImagesForGallery();
     setAllGalleryImages(allItems);
-    const index = allItems.findIndex(item => item.url === imageUrl);
+    const index = allItems.findIndex((item) => item.url === imageUrl);
     setActiveImageIndex(index !== -1 ? index : 0);
     setZoomLevel(1);
     setRotation(0);
@@ -445,7 +491,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     setRotation(0);
     setPan({ x: 0, y: 0 });
     if (activeImageIndex !== null && allGalleryImages.length > 0) {
-      setActiveImageIndex(prev => (prev! > 0 ? prev! - 1 : allGalleryImages.length - 1));
+      setActiveImageIndex((prev) => (prev! > 0 ? prev! - 1 : allGalleryImages.length - 1));
     }
   };
 
@@ -455,7 +501,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
     setRotation(0);
     setPan({ x: 0, y: 0 });
     if (activeImageIndex !== null && allGalleryImages.length > 0) {
-      setActiveImageIndex(prev => (prev! < allGalleryImages.length - 1 ? prev! + 1 : 0));
+      setActiveImageIndex((prev) => (prev! < allGalleryImages.length - 1 ? prev! + 1 : 0));
     }
   };
 
@@ -466,12 +512,12 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
         setZoomLevel(1);
         setRotation(0);
         setPan({ x: 0, y: 0 });
-        setActiveImageIndex(prev => (prev! > 0 ? prev! - 1 : allGalleryImages.length - 1));
+        setActiveImageIndex((prev) => (prev! > 0 ? prev! - 1 : allGalleryImages.length - 1));
       } else if (e.key === 'ArrowRight') {
         setZoomLevel(1);
         setRotation(0);
         setPan({ x: 0, y: 0 });
-        setActiveImageIndex(prev => (prev! < allGalleryImages.length - 1 ? prev! + 1 : 0));
+        setActiveImageIndex((prev) => (prev! < allGalleryImages.length - 1 ? prev! + 1 : 0));
       } else if (e.key === 'Escape') {
         setActiveImageIndex(null);
       }
@@ -482,12 +528,12 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
   const handleZoomIn = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setZoomLevel(prev => Math.min(prev + 0.5, 4));
+    setZoomLevel((prev) => Math.min(prev + 0.5, 4));
   };
 
   const handleZoomOut = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setZoomLevel(prev => {
+    setZoomLevel((prev) => {
       const newZoom = Math.max(prev - 0.5, 1);
       if (newZoom === 1) setPan({ x: 0, y: 0 });
       return newZoom;
@@ -531,30 +577,33 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
   };
 
   const getCurrentStatusLabel = (st: string) => {
-    const found = CLEANED_STATUS_OPTIONS.find(o => o.value === st);
-    return found ? found.label : statusLabels[st] || st;
+    const foundMeta = CLEANED_STATUS_META.find((o) => o.value === st);
+    if (foundMeta) {
+      return `${foundMeta.num}. ${foundMeta.value} - ${t(foundMeta.th, foundMeta.en)}`;
+    }
+    return statusLabels[st] || st;
   };
 
   return (
     <div className="bg-white p-3 sm:p-6 rounded-none sm:rounded-2xl shadow-none sm:shadow-sm border-0 sm:border border-gray-200 space-y-6 relative w-full max-w-full overflow-x-hidden box-border">
-      
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
         <h2 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
-          <Edit3 className="w-5 h-5 text-blue-600 shrink-0" /> รายละเอียดและสถานะใบงาน
+          <Edit3 className="w-5 h-5 text-blue-600 shrink-0" />{' '}
+          {t('รายละเอียดและสถานะใบงาน', 'Job Details & Status')}
         </h2>
-        
+
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
           <span className="text-xs px-3 py-1.5 font-bold rounded-xl border bg-blue-50 text-blue-700 border-blue-200 text-center sm:text-left">
-            สถานะ: {getCurrentStatusLabel(job.status)}
+            {t('สถานะ', 'Status')}: {getCurrentStatusLabel(job.status)}
           </span>
-          
+
           {!isEditing ? (
             <button
               type="button"
               onClick={() => setIsEditing(true)}
               className="w-full sm:w-auto px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-md transition flex items-center justify-center gap-1.5 cursor-pointer border border-blue-500"
             >
-              <Edit3 className="w-4 h-4 shrink-0" /> แก้ไขข้อมูล
+              <Edit3 className="w-4 h-4 shrink-0" /> {t('แก้ไขข้อมูล', 'Edit Details')}
             </button>
           ) : (
             <button
@@ -582,17 +631,17 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
               }}
               className="w-full sm:w-auto px-3.5 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer border border-red-200 shadow-xs"
             >
-              <X className="w-4 h-4 shrink-0" /> ยกเลิก
+              <X className="w-4 h-4 shrink-0" /> {t('ยกเลิก', 'Cancel')}
             </button>
           )}
         </div>
       </div>
 
-      <form 
+      <form
         ref={formRef}
-        id="job-edit-form" 
-        onSubmit={handleSubmit} 
-        action={updateJobAction} 
+        id="job-edit-form"
+        onSubmit={handleSubmit}
+        action={updateJobAction}
         className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 w-full"
       >
         <input type="hidden" name="jobId" value={job.id} />
@@ -602,7 +651,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
         <div className="md:col-span-1 lg:col-span-2 w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <Layers className="w-4 h-4 text-gray-700 shrink-0" /> สถานะงานซ่อม
+            <Layers className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t('สถานะงานซ่อม', 'Repair Job Status')}
           </label>
           <select
             name="status"
@@ -610,10 +660,12 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
             onChange={(e) => setSelectedStatus(e.target.value)}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition appearance-none bg-no-repeat bg-[length:16px_16px] bg-[position:right_1rem_center] ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white focus:ring-2 focus:ring-blue-500/25 outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white focus:ring-2 focus:ring-blue-500/25 outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
             }`}
           >
-            {CLEANED_STATUS_OPTIONS.map((opt) => (
+            {cleanedStatusOptions.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -623,7 +675,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
         <div className="md:col-span-1 lg:col-span-1 w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <User className="w-4 h-4 text-gray-700 shrink-0" /> ผู้บันทึก / ผู้ทำรายการ
+            <User className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t('ผู้บันทึก / ผู้ทำรายการ', 'Recorded By')}
           </label>
           <div className="flex items-center gap-2 px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-base sm:text-sm font-semibold text-gray-900">
             <User className="w-4 h-4 text-blue-600 shrink-0" />
@@ -633,59 +686,71 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
         <div className="w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <User className="w-4 h-4 text-gray-700 shrink-0" /> ชื่อลูกค้า
+            <User className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t('ชื่อลูกค้า', 'Customer Name')}
           </label>
-          <input 
-            type="text" 
-            name="customerName" 
-            defaultValue={job.customerName || ''} 
+          <input
+            type="text"
+            name="customerName"
+            defaultValue={job.customerName || ''}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-            }`} 
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+            }`}
           />
         </div>
 
         <div className="w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <Phone className="w-4 h-4 text-gray-700 shrink-0" /> เบอร์โทรศัพท์
+            <Phone className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t('เบอร์โทรศัพท์', 'Phone Number')}
           </label>
-          <input 
-            type="text" 
-            name="phone" 
-            defaultValue={job.phone || ''} 
+          <input
+            type="text"
+            name="phone"
+            defaultValue={job.phone || ''}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-            }`} 
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+            }`}
           />
         </div>
 
         <div className="w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <Box className="w-4 h-4 text-gray-700 shrink-0" /> ประเภทอุปกรณ์
+            <Box className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t('ประเภทอุปกรณ์', 'Device Category')}
           </label>
-          <select 
-            name="category" 
-            value={selectedCategory} 
+          <select
+            name="category"
+            value={selectedCategory}
             onChange={(e) => {
               setSelectedCategory(e.target.value);
-              setSelectedBrandId(''); 
+              setSelectedBrandId('');
             }}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition appearance-none ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
             }`}
           >
-            <option value="">-- เลือกประเภทอุปกรณ์ --</option>
-            
-            {selectedCategory && !FIXED_CATEGORIES.includes(selectedCategory) && (
-              <option value={selectedCategory}>{selectedCategory}</option>
-            )}
+            <option value="">{t('-- เลือกประเภทอุปกรณ์ --', '-- Select Category --')}</option>
 
-            {FIXED_CATEGORIES.map((catName, idx) => (
-              <option key={idx} value={catName}>
-                {catName}
+            {selectedCategory &&
+              !FIXED_CATEGORY_META.some(
+                (c) => c.th === selectedCategory || c.en.toLowerCase() === selectedCategory.toLowerCase()
+              ) && (
+                <option value={selectedCategory}>{getCategoryDisplayName(selectedCategory)}</option>
+              )}
+
+            {FIXED_CATEGORY_META.map((catItem, idx) => (
+              <option key={idx} value={catItem.th}>
+                {t(catItem.th, catItem.en)}
               </option>
             ))}
           </select>
@@ -693,36 +758,42 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
         <div className="w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <Tag className="w-4 h-4 text-gray-700 shrink-0" /> ยี่ห้อ (Brand)
+            <Tag className="w-4 h-4 text-gray-700 shrink-0" /> {t('ยี่ห้อ (Brand)', 'Brand')}
           </label>
-          <select 
-            name="brandId" 
-            value={selectedBrandId} 
+          <select
+            name="brandId"
+            value={selectedBrandId}
             onChange={(e) => setSelectedBrandId(e.target.value)}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition appearance-none ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
             }`}
           >
-            <option value="">-- เลือกยี่ห้อ --</option>
+            <option value="">{t('-- เลือกยี่ห้อ --', '-- Select Brand --')}</option>
             {filteredBrands?.map((b: any) => (
-              <option key={b.id} value={b.id}>{b.name}</option>
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
             ))}
           </select>
         </div>
 
         <div className="w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <Cpu className="w-4 h-4 text-gray-700 shrink-0" /> รุ่น (Model)
+            <Cpu className="w-4 h-4 text-gray-700 shrink-0" /> {t('รุ่น (Model)', 'Model')}
           </label>
-          <input 
-            type="text" 
-            name="model" 
-            defaultValue={job.model || ''} 
+          <input
+            type="text"
+            name="model"
+            defaultValue={job.model || ''}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-            }`} 
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+            }`}
           />
         </div>
 
@@ -730,14 +801,16 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
             <Cpu className="w-4 h-4 text-gray-700 shrink-0" /> Serial Number (S/N)
           </label>
-          <input 
-            type="text" 
-            name="serialNumber" 
-            defaultValue={job.serialNumber || ''} 
+          <input
+            type="text"
+            name="serialNumber"
+            defaultValue={job.serialNumber || ''}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-mono font-bold transition ${
-              isEditing ? 'bg-blue-50/40 border-blue-300 text-blue-600 focus:bg-white outline-none' : 'bg-gray-100 text-blue-600 border-gray-200 cursor-not-allowed'
-            }`} 
+              isEditing
+                ? 'bg-blue-50/40 border-blue-300 text-blue-600 focus:bg-white outline-none'
+                : 'bg-gray-100 text-blue-600 border-gray-200 cursor-not-allowed'
+            }`}
           />
         </div>
 
@@ -745,28 +818,34 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
             <FileText className="w-4 h-4 text-gray-700 shrink-0" /> Product No.
           </label>
-          <input 
-            type="text" 
-            name="productNo" 
-            defaultValue={job.productNo || ''} 
+          <input
+            type="text"
+            name="productNo"
+            defaultValue={job.productNo || ''}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-mono font-semibold transition ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-            }`} 
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+            }`}
           />
         </div>
 
         <div className="md:col-span-2 lg:col-span-2 w-full space-y-2">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider">
-            <Box className="w-4 h-4 text-gray-700 shrink-0" /> เครื่องสำรองที่ยืม (ค้นหาจาก S/N หรือ Model ได้)
+            <Box className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t(
+              'เครื่องสำรองที่ยืม (ค้นหาจาก S/N หรือ Model ได้)',
+              'Loaner Unit (Search by S/N or Model)'
+            )}
           </label>
           <input type="hidden" name="backupDeviceId" value={selectedBackupDeviceId} />
 
           {!isEditing ? (
             <div className="px-4 py-3 bg-gray-100 text-gray-700 border border-gray-200 rounded-xl text-base sm:text-sm font-semibold">
               {selectedBackupDevice
-                ? `${selectedBackupDevice.model || 'ไม่ระบุรุ่น'} (S/N: ${selectedBackupDevice.serialNumber || '-'})`
-                : '-- ไม่มีการยืมเครื่องสำรอง --'}
+                ? `${selectedBackupDevice.model || t('ไม่ระบุรุ่น', 'Unknown Model')} (S/N: ${selectedBackupDevice.serialNumber || '-'})`
+                : t('-- ไม่มีการยืมเครื่องสำรอง --', '-- No Loaner Unit --')}
             </div>
           ) : (
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
@@ -776,7 +855,10 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                   type="text"
                   value={backupSearchQuery}
                   onChange={(e) => setBackupSearchQuery(e.target.value)}
-                  placeholder="พิมพ์ S/N (เช่น 4 ตัวท้าย) หรือชื่อรุ่นเพื่อค้นหาเครื่องสำรอง..."
+                  placeholder={t(
+                    'พิมพ์ S/N (เช่น 4 ตัวท้าย) หรือชื่อรุ่นเพื่อค้นหาเครื่องสำรอง...',
+                    'Type S/N (e.g. last 4 digits) or model to search loaner units...'
+                  )}
                   className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-lg text-xs sm:text-sm text-slate-900 focus:ring-2 focus:ring-blue-500/25 focus:border-blue-400 outline-none"
                 />
                 {backupSearchQuery && (
@@ -784,7 +866,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                     type="button"
                     onClick={() => setBackupSearchQuery('')}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    title="ล้างคำค้นหา"
+                    title={t('ล้างคำค้นหา', 'Clear search')}
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -795,13 +877,16 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                 <div className="text-slate-800 font-semibold truncate">
                   {selectedBackupDevice ? (
                     <>
-                      เลือกอยู่:{' '}
+                      {t('เลือกอยู่', 'Selected')}:{' '}
                       <span className="text-blue-700">
-                        {selectedBackupDevice.model || 'ไม่ระบุรุ่น'} (S/N: {selectedBackupDevice.serialNumber || '-'})
+                        {selectedBackupDevice.model || t('ไม่ระบุรุ่น', 'Unknown Model')} (S/N:{' '}
+                        {selectedBackupDevice.serialNumber || '-'})
                       </span>
                     </>
                   ) : (
-                    <span className="text-slate-500">-- ไม่มีการยืมเครื่องสำรอง --</span>
+                    <span className="text-slate-500">
+                      {t('-- ไม่มีการยืมเครื่องสำรอง --', '-- No Loaner Unit --')}
+                    </span>
                   )}
                 </div>
                 {selectedBackupDeviceId && (
@@ -810,7 +895,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                     onClick={() => setSelectedBackupDeviceId('')}
                     className="text-red-600 hover:text-red-700 font-bold shrink-0 cursor-pointer"
                   >
-                    ไม่ยืม / ล้าง
+                    {t('ไม่ยืม / ล้าง', 'Clear')}
                   </button>
                 )}
               </div>
@@ -831,20 +916,29 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                         }`}
                       >
                         <div className="truncate">
-                          <span className="font-bold">{dev.model || 'ไม่ระบุรุ่น'}</span>
-                          <span className={`ml-2 font-mono ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
+                          <span className="font-bold">
+                            {dev.model || t('ไม่ระบุรุ่น', 'Unknown Model')}
+                          </span>
+                          <span
+                            className={`ml-2 font-mono ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}
+                          >
                             S/N: {dev.serialNumber || '-'}
                           </span>
                         </div>
-                        <span className={`text-[11px] shrink-0 ${isSelected ? 'text-white' : 'text-blue-600 font-semibold'}`}>
-                          {isSelected ? '✓ เลือกแล้ว' : 'เลือก'}
+                        <span
+                          className={`text-[11px] shrink-0 ${isSelected ? 'text-white' : 'text-blue-600 font-semibold'}`}
+                        >
+                          {isSelected ? t('✓ เลือกแล้ว', '✓ Selected') : t('เลือก', 'Select')}
                         </span>
                       </button>
                     );
                   })
                 ) : (
                   <div className="px-3 py-4 text-center text-xs text-slate-400">
-                    ไม่พบเครื่องสำรองที่ตรงกับ &ldquo;{backupSearchQuery}&rdquo;
+                    {t(
+                      `ไม่พบเครื่องสำรองที่ตรงกับ "${backupSearchQuery}"`,
+                      `No loaner units match "${backupSearchQuery}"`
+                    )}
                   </div>
                 )}
               </div>
@@ -857,68 +951,77 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
             <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
               <Wifi className="w-4 h-4 text-gray-700 shrink-0" /> S/N WIFI DONGLE
             </label>
-            <input 
-              type="text" 
-              name="wifiDongleSn" 
-              value={wifiDongleSn} 
+            <input
+              type="text"
+              name="wifiDongleSn"
+              value={wifiDongleSn}
               onChange={(e) => setWifiDongleSn(e.target.value)}
               disabled={!isEditing}
               className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-mono font-semibold transition ${
-                isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-              }`} 
+                isEditing
+                  ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                  : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+              }`}
             />
           </div>
         )}
 
         <div className="md:col-span-2 lg:col-span-3 flex flex-col sm:flex-row items-start sm:items-center gap-4 py-3 px-4 bg-gray-50 rounded-xl border border-gray-200 w-full">
           <label className="flex items-center gap-2 cursor-pointer select-none">
-            <input 
-              type="checkbox" 
-              name="hasBox" 
+            <input
+              type="checkbox"
+              name="hasBox"
               value="true"
               checked={Boolean(hasBox)}
               onChange={(e) => setHasBox(e.target.checked)}
               disabled={!isEditing}
               className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer"
             />
-            <span className="text-sm font-semibold text-gray-800">📦 มีกล่องอุปกรณ์ครบ</span>
+            <span className="text-sm font-semibold text-gray-800">
+              📦 {t('มีกล่องอุปกรณ์ครบ', 'Original Box Included')}
+            </span>
           </label>
 
           <label className="flex items-center gap-2 cursor-pointer select-none">
-            <input 
-              type="checkbox" 
-              name="hasWifiDongle" 
+            <input
+              type="checkbox"
+              name="hasWifiDongle"
               value="true"
               checked={Boolean(hasWifiDongle)}
               onChange={(e) => setHasWifiDongle(e.target.checked)}
               disabled={!isEditing}
               className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer"
             />
-            <span className="text-sm font-semibold text-gray-800">🛜 มี WiFi Dongle</span>
+            <span className="text-sm font-semibold text-gray-800">
+              🛜 {t('มี WiFi Dongle', 'WiFi Dongle Included')}
+            </span>
           </label>
         </div>
 
         <div className="md:col-span-2 lg:col-span-3 w-full">
           <label className="flex items-center gap-2 text-xs font-bold text-gray-900 uppercase tracking-wider mb-2">
-            <AlertCircle className="w-4 h-4 text-gray-700 shrink-0" /> อาการเสีย / หมายเหตุ
+            <AlertCircle className="w-4 h-4 text-gray-700 shrink-0" />{' '}
+            {t('อาการเสีย / หมายเหตุ', 'Issue / Notes')}
           </label>
-          <textarea 
-            name="note" 
-            rows={3} 
-            defaultValue={job.note || ''} 
+          <textarea
+            name="note"
+            rows={3}
+            defaultValue={job.note || ''}
             disabled={!isEditing}
             className={`w-full px-4 py-3 border rounded-xl text-base sm:text-sm font-semibold transition ${
-              isEditing ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none' : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
-            }`} 
+              isEditing
+                ? 'bg-gray-50 border-gray-300 text-gray-900 focus:bg-white outline-none'
+                : 'bg-gray-100 text-gray-600 border-gray-200 cursor-not-allowed'
+            }`}
           />
         </div>
 
         <div className="md:col-span-2 lg:col-span-3 space-y-6 pt-2 w-full">
-          
           {!isInvt && (
             <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3 w-full">
               <label className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-gray-900 uppercase tracking-wide">
-                <ImageIcon className="w-5 h-5 text-gray-700 shrink-0" /> รูปถ่ายเนมเพลท (Nameplate / ป้าย S/N)
+                <ImageIcon className="w-5 h-5 text-gray-700 shrink-0" />{' '}
+                {t('รูปถ่ายเนมเพลท (Nameplate / ป้าย S/N)', 'Nameplate Photo (S/N Label)')}
               </label>
 
               {!newNameplatePreview && finalNameplateImages.length > 0 && (
@@ -927,17 +1030,35 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                     const isMarkedForDelete = deletedImageIds.includes(img.id);
                     const imageUrl = getSafeImageUrl(img.url);
                     return (
-                      <div key={img.id} className={`relative rounded-lg overflow-hidden border-2 bg-white ${isMarkedForDelete ? 'border-red-500 opacity-40' : 'border-gray-200'}`}>
-                        <div onClick={() => openGalleryAt(imageUrl)} className="cursor-pointer group relative block">
-                          <img src={imageUrl} alt="Nameplate" className="w-full h-24 object-cover group-hover:opacity-90 transition" />
+                      <div
+                        key={img.id}
+                        className={`relative rounded-lg overflow-hidden border-2 bg-white ${
+                          isMarkedForDelete ? 'border-red-500 opacity-40' : 'border-gray-200'
+                        }`}
+                      >
+                        <div
+                          onClick={() => openGalleryAt(imageUrl)}
+                          className="cursor-pointer group relative block"
+                        >
+                          <img
+                            src={imageUrl}
+                            alt="Nameplate"
+                            className="w-full h-24 object-cover group-hover:opacity-90 transition"
+                          />
                         </div>
                         {isEditing && (
                           <button
                             type="button"
-                            onClick={(e) => { e.stopPropagation(); toggleDeleteOldImage(img.id); }}
-                            className={`absolute top-1 right-1 p-1.5 rounded-md text-white text-xs flex items-center gap-1 z-10 ${isMarkedForDelete ? 'bg-blue-600' : 'bg-red-600 hover:bg-red-700'}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleDeleteOldImage(img.id);
+                            }}
+                            className={`absolute top-1 right-1 p-1.5 rounded-md text-white text-xs flex items-center gap-1 z-10 ${
+                              isMarkedForDelete ? 'bg-blue-600' : 'bg-red-600 hover:bg-red-700'
+                            }`}
                           >
-                            <Trash2 className="w-3.5 h-3.5" /> {isMarkedForDelete ? 'ยกเลิก' : 'ลบ'}
+                            <Trash2 className="w-3.5 h-3.5" />{' '}
+                            {isMarkedForDelete ? t('ยกเลิก', 'Undo') : t('ลบ', 'Delete')}
                           </button>
                         )}
                       </div>
@@ -948,13 +1069,19 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
               {newNameplatePreview && (
                 <div className="space-y-3">
-                  <p className="text-xs font-semibold text-blue-600">📌 รูปใหม่ที่เลือก:</p>
+                  <p className="text-xs font-semibold text-blue-600">
+                    📌 {t('รูปใหม่ที่เลือก:', 'Selected new photo:')}
+                  </p>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     <div className="relative rounded-lg overflow-hidden border-2 border-blue-400 bg-white">
-                      <img src={newNameplatePreview} alt="New Preview" className="w-full h-24 object-cover" />
-                      <button 
-                        type="button" 
-                        onClick={handleRemoveNewNameplate} 
+                      <img
+                        src={newNameplatePreview}
+                        alt="New Preview"
+                        className="w-full h-24 object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleRemoveNewNameplate}
                         className="absolute top-1 right-1 bg-red-600 text-white p-1 rounded-md text-xs cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -980,7 +1107,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
           <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3 w-full">
             <label className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-gray-900 uppercase tracking-wide">
-              <Camera className="w-5 h-5 text-gray-700 shrink-0" /> รูปถ่ายสภาพเครื่องและหลักฐานอื่นๆ
+              <Camera className="w-5 h-5 text-gray-700 shrink-0" />{' '}
+              {t('รูปถ่ายสภาพเครื่องและหลักฐานอื่นๆ', 'Unit Condition & Other Photos')}
             </label>
 
             {finalOtherImages.length > 0 ? (
@@ -989,17 +1117,35 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                   const isMarkedForDelete = deletedImageIds.includes(img.id);
                   const imageUrl = getSafeImageUrl(img.url);
                   return (
-                    <div key={img.id} className={`relative rounded-lg overflow-hidden border-2 bg-white ${isMarkedForDelete ? 'border-red-500 opacity-40' : 'border-gray-200'}`}>
-                      <div onClick={() => openGalleryAt(imageUrl)} className="cursor-pointer group relative block">
-                        <img src={imageUrl} alt="Other" className="w-full h-24 object-cover group-hover:opacity-90 transition" />
+                    <div
+                      key={img.id}
+                      className={`relative rounded-lg overflow-hidden border-2 bg-white ${
+                        isMarkedForDelete ? 'border-red-500 opacity-40' : 'border-gray-200'
+                      }`}
+                    >
+                      <div
+                        onClick={() => openGalleryAt(imageUrl)}
+                        className="cursor-pointer group relative block"
+                      >
+                        <img
+                          src={imageUrl}
+                          alt="Other"
+                          className="w-full h-24 object-cover group-hover:opacity-90 transition"
+                        />
                       </div>
                       {isEditing && (
                         <button
                           type="button"
-                          onClick={(e) => { e.stopPropagation(); toggleDeleteOldImage(img.id); }}
-                          className={`absolute top-1 right-1 p-1.5 rounded-md text-white text-xs flex items-center gap-1 z-10 ${isMarkedForDelete ? 'bg-blue-600' : 'bg-red-600 hover:bg-red-700'}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleDeleteOldImage(img.id);
+                          }}
+                          className={`absolute top-1 right-1 p-1.5 rounded-md text-white text-xs flex items-center gap-1 z-10 ${
+                            isMarkedForDelete ? 'bg-blue-600' : 'bg-red-600 hover:bg-red-700'
+                          }`}
                         >
-                          <Trash2 className="w-3.5 h-3.5" /> {isMarkedForDelete ? 'ยกเลิก' : 'ลบ'}
+                          <Trash2 className="w-3.5 h-3.5" />{' '}
+                          {isMarkedForDelete ? t('ยกเลิก', 'Undo') : t('ลบ', 'Delete')}
                         </button>
                       )}
                     </div>
@@ -1007,7 +1153,9 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                 })}
               </div>
             ) : (
-              <p className="text-xs text-gray-400 italic">ยังไม่มีรูปถ่ายอื่นๆ เพิ่มเติม</p>
+              <p className="text-xs text-gray-400 italic">
+                {t('ยังไม่มีรูปถ่ายอื่นๆ เพิ่มเติม', 'No additional photos yet')}
+              </p>
             )}
 
             {isEditing && (
@@ -1023,9 +1171,16 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                 {newOtherPreviews.length > 0 && (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {newOtherPreviews.map((src, idx) => (
-                      <div key={idx} className="relative rounded-lg overflow-hidden border border-blue-300 bg-white">
+                      <div
+                        key={idx}
+                        className="relative rounded-lg overflow-hidden border border-blue-300 bg-white"
+                      >
                         <img src={src} alt="Preview" className="w-full h-24 object-cover" />
-                        <button type="button" onClick={() => handleRemoveNewOther(idx)} className="absolute top-1 right-1 bg-red-600 text-white p-1 rounded-md cursor-pointer">
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveNewOther(idx)}
+                          className="absolute top-1 right-1 bg-red-600 text-white p-1 rounded-md cursor-pointer"
+                        >
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
@@ -1038,7 +1193,8 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
           <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-4 w-full">
             <label className="flex items-center gap-2.5 text-xs sm:text-sm font-extrabold text-gray-900 uppercase tracking-wide">
-              <Layers className="w-5 h-5 text-blue-600 shrink-0" /> ประวัติการเบิกอะไหล่และรูปหลักฐาน
+              <Layers className="w-5 h-5 text-blue-600 shrink-0" />{' '}
+              {t('ประวัติการเบิกอะไหล่และรูปหลักฐาน', 'Spare Parts Logs & Proof Photos')}
             </label>
 
             {sparePartLogs.length > 0 ? (
@@ -1046,9 +1202,13 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                 {sparePartLogs.map((log: any, index: number) => {
                   const logKey = log.id || `log-${index}`;
                   const targetStockLogId = log.id || null;
-                  const logImages = log.images ? log.images.filter((img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== '') : [];
-                  const fullBoardOldImg = logImages[0]; 
-                  const qrCodeOldImg = logImages[1];    
+                  const logImages = log.images
+                    ? log.images.filter(
+                        (img: any) => img && img.url && typeof img.url === 'string' && img.url.trim() !== ''
+                      )
+                    : [];
+                  const fullBoardOldImg = logImages[0];
+                  const qrCodeOldImg = logImages[1];
 
                   const isFullBoardDeleted = fullBoardOldImg && deletedImageIds.includes(fullBoardOldImg.id);
                   const isQrCodeDeleted = qrCodeOldImg && deletedImageIds.includes(qrCodeOldImg.id);
@@ -1056,48 +1216,71 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                   const fullBoardPreview = newStockLogPreviews[`${logKey}_full`];
                   const qrCodePreview = newStockLogPreviews[`${logKey}_qr`];
 
-                  const boardModelCode = log.sparePart?.boardModelCode || log.sparePart?.qrModelCode || log.sparePart?.code || '-';
+                  const boardModelCode =
+                    log.sparePart?.boardModelCode || log.sparePart?.qrModelCode || log.sparePart?.code || '-';
 
                   return (
-                    <div key={logKey} className="p-3 sm:p-4 bg-white rounded-xl border border-gray-200 space-y-4 shadow-xs w-full">
+                    <div
+                      key={logKey}
+                      className="p-3 sm:p-4 bg-white rounded-xl border border-gray-200 space-y-4 shadow-xs w-full"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-xs px-2.5 py-1 font-bold rounded-lg bg-blue-100 text-blue-700">
-                            {log.sparePart?.name || 'อะไหล่'}
+                            {log.sparePart?.name || t('อะไหล่', 'Spare Part')}
                           </span>
-                          
+
                           <span className="text-xs font-bold text-gray-800 bg-gray-100 px-2.5 py-1 rounded-lg border border-gray-200">
-                            รหัสบอร์ด: <strong className="text-indigo-700">{boardModelCode}</strong>
+                            {t('รหัสบอร์ด', 'Board Code')}:{' '}
+                            <strong className="text-indigo-700">{boardModelCode}</strong>
                           </span>
 
                           <span className="text-xs font-semibold text-gray-600">
-                            จำนวน: {log.quantity} ชิ้น
+                            {t('จำนวน', 'Qty')}: {log.quantity} {t('ชิ้น', 'pcs')}
                           </span>
                         </div>
                         <span className="text-xs text-gray-400">
-                          {log.createdAt ? new Date(log.createdAt).toLocaleString('th-TH') : ''}
+                          {log.createdAt ? new Date(log.createdAt).toLocaleString(dateLocale) : ''}
                         </span>
                       </div>
 
                       {log.note && (
                         <p className="text-xs text-gray-600">
-                          <span className="font-bold">หมายเหตุ:</span> {log.note}
+                          <span className="font-bold">{t('หมายเหตุ', 'Note')}:</span> {log.note}
                         </p>
                       )}
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                        
                         <div className="p-3 bg-gray-50 rounded-xl border border-dashed border-gray-300 space-y-2">
-                          <p className="text-xs font-bold text-gray-700">รูปบอร์ดตัวเก่าเต็มใบ</p>
-                          
+                          <p className="text-xs font-bold text-gray-700">
+                            {t('รูปบอร์ดตัวเก่าเต็มใบ', 'Full Old Board Photo')}
+                          </p>
+
                           {fullBoardOldImg && !fullBoardPreview && (
-                            <div className={`relative rounded-lg overflow-hidden border ${isFullBoardDeleted ? 'border-red-500 opacity-40' : 'border-gray-200'}`}>
-                              <div onClick={() => openGalleryAt(getSafeImageUrl(fullBoardOldImg.url))} className="cursor-pointer">
-                                <img src={getSafeImageUrl(fullBoardOldImg.url)} alt="Full Board" className="w-full h-32 object-cover" />
+                            <div
+                              className={`relative rounded-lg overflow-hidden border ${
+                                isFullBoardDeleted ? 'border-red-500 opacity-40' : 'border-gray-200'
+                              }`}
+                            >
+                              <div
+                                onClick={() => openGalleryAt(getSafeImageUrl(fullBoardOldImg.url))}
+                                className="cursor-pointer"
+                              >
+                                <img
+                                  src={getSafeImageUrl(fullBoardOldImg.url)}
+                                  alt="Full Board"
+                                  className="w-full h-32 object-cover"
+                                />
                               </div>
                               {isEditing && (
-                                <button type="button" onClick={() => toggleDeleteOldImage(fullBoardOldImg.id)} className={`absolute top-1 right-1 px-2 py-1 rounded text-white text-xs ${isFullBoardDeleted ? 'bg-blue-600' : 'bg-red-600'}`}>
-                                  {isFullBoardDeleted ? 'ยกเลิก' : 'ลบ'}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDeleteOldImage(fullBoardOldImg.id)}
+                                  className={`absolute top-1 right-1 px-2 py-1 rounded text-white text-xs ${
+                                    isFullBoardDeleted ? 'bg-blue-600' : 'bg-red-600'
+                                  }`}
+                                >
+                                  {isFullBoardDeleted ? t('ยกเลิก', 'Undo') : t('ลบ', 'Delete')}
                                 </button>
                               )}
                             </div>
@@ -1105,12 +1288,16 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
                           {fullBoardPreview && (
                             <div className="relative rounded-lg overflow-hidden border border-blue-400 bg-white">
-                              <img src={fullBoardPreview} alt="Preview Full" className="w-full h-32 object-cover" />
+                              <img
+                                src={fullBoardPreview}
+                                alt="Preview Full"
+                                className="w-full h-32 object-cover"
+                              />
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: '' }));
-                                  setStockLogFilesState(prev => {
+                                  setNewStockLogPreviews((prev) => ({ ...prev, [`${logKey}_full`]: '' }));
+                                  setStockLogFilesState((prev) => {
                                     const next = { ...prev };
                                     delete next[`${logKey}_full`];
                                     return next;
@@ -1118,7 +1305,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                 }}
                                 className="absolute top-1 right-1 bg-red-600 text-white px-2 py-1 rounded text-xs cursor-pointer"
                               >
-                                ยกเลิก
+                                {t('ยกเลิก', 'Cancel')}
                               </button>
                             </div>
                           )}
@@ -1126,17 +1313,27 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                           {!fullBoardOldImg && !fullBoardPreview && isEditing && (
                             <label className="flex flex-col items-center justify-center border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/50 hover:bg-blue-50 rounded-xl p-4 cursor-pointer transition text-center group">
                               <Camera className="w-8 h-8 text-blue-500 mb-1 group-hover:scale-110 transition" />
-                              <span className="text-xs font-bold text-blue-700">ถ่ายรูป / เลือกรูปเต็มบอร์ด</span>
-                              <span className="text-[10px] text-gray-500 mt-0.5">กดเพื่อเลือกจากอัลบั้มหรือเปิดกล้อง</span>
-                              <input 
-                                type="file" 
-                                name={`fullBoardImages_${log.id || logKey}`} 
-                                accept="image/*" 
+                              <span className="text-xs font-bold text-blue-700">
+                                {t('ถ่ายรูป / เลือกรูปเต็มบอร์ด', 'Take / Choose Full Board Photo')}
+                              </span>
+                              <span className="text-[10px] text-gray-500 mt-0.5">
+                                {t(
+                                  'กดเพื่อเลือกจากอัลบั้มหรือเปิดกล้อง',
+                                  'Tap to choose from gallery or camera'
+                                )}
+                              </span>
+                              <input
+                                type="file"
+                                name={`fullBoardImages_${log.id || logKey}`}
+                                accept="image/*"
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
                                   if (file) {
-                                    setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: URL.createObjectURL(file) }));
-                                    setStockLogFilesState(prev => ({
+                                    setNewStockLogPreviews((prev) => ({
+                                      ...prev,
+                                      [`${logKey}_full`]: URL.createObjectURL(file),
+                                    }));
+                                    setStockLogFilesState((prev) => ({
                                       ...prev,
                                       [`${logKey}_full`]: {
                                         file,
@@ -1147,28 +1344,36 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                     }));
                                   }
                                 }}
-                                className="hidden" 
+                                className="hidden"
                               />
                             </label>
                           )}
 
                           {!fullBoardOldImg && !fullBoardPreview && !isEditing && (
-                            <p className="text-xs text-gray-400 italic">ไม่มีรูปภาพ</p>
+                            <p className="text-xs text-gray-400 italic">
+                              {t('ไม่มีรูปภาพ', 'No image')}
+                            </p>
                           )}
 
                           {fullBoardOldImg && !fullBoardPreview && isEditing && !isFullBoardDeleted && (
                             <div className="pt-1">
                               <label className="text-[11px] text-blue-600 font-semibold cursor-pointer hover:underline block text-center">
-                                เปลี่ยนรูปใหม่ (เลือกจากอัลบั้ม/กล้อง)
-                                <input 
-                                  type="file" 
-                                  name={`fullBoardImages_${log.id || logKey}`} 
-                                  accept="image/*" 
+                                {t(
+                                  'เปลี่ยนรูปใหม่ (เลือกจากอัลบั้ม/กล้อง)',
+                                  'Replace photo (Gallery / Camera)'
+                                )}
+                                <input
+                                  type="file"
+                                  name={`fullBoardImages_${log.id || logKey}`}
+                                  accept="image/*"
                                   onChange={(e) => {
                                     const file = e.target.files?.[0];
                                     if (file) {
-                                      setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_full`]: URL.createObjectURL(file) }));
-                                      setStockLogFilesState(prev => ({
+                                      setNewStockLogPreviews((prev) => ({
+                                        ...prev,
+                                        [`${logKey}_full`]: URL.createObjectURL(file),
+                                      }));
+                                      setStockLogFilesState((prev) => ({
                                         ...prev,
                                         [`${logKey}_full`]: {
                                           file,
@@ -1179,7 +1384,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                       }));
                                     }
                                   }}
-                                  className="hidden" 
+                                  className="hidden"
                                 />
                               </label>
                             </div>
@@ -1187,16 +1392,35 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                         </div>
 
                         <div className="p-3 bg-gray-50 rounded-xl border border-dashed border-gray-300 space-y-2">
-                          <p className="text-xs font-bold text-gray-700">รูป QR Code / ป้าย S/N ตัวเก่า</p>
-                          
+                          <p className="text-xs font-bold text-gray-700">
+                            {t('รูป QR Code / ป้าย S/N ตัวเก่า', 'Old QR Code / S/N Photo')}
+                          </p>
+
                           {qrCodeOldImg && !qrCodePreview && (
-                            <div className={`relative rounded-lg overflow-hidden border ${isQrCodeDeleted ? 'border-red-500 opacity-40' : 'border-gray-200'}`}>
-                              <div onClick={() => openGalleryAt(getSafeImageUrl(qrCodeOldImg.url))} className="cursor-pointer">
-                                <img src={getSafeImageUrl(qrCodeOldImg.url)} alt="QR Code" className="w-full h-32 object-cover" />
+                            <div
+                              className={`relative rounded-lg overflow-hidden border ${
+                                isQrCodeDeleted ? 'border-red-500 opacity-40' : 'border-gray-200'
+                              }`}
+                            >
+                              <div
+                                onClick={() => openGalleryAt(getSafeImageUrl(qrCodeOldImg.url))}
+                                className="cursor-pointer"
+                              >
+                                <img
+                                  src={getSafeImageUrl(qrCodeOldImg.url)}
+                                  alt="QR Code"
+                                  className="w-full h-32 object-cover"
+                                />
                               </div>
                               {isEditing && (
-                                <button type="button" onClick={() => toggleDeleteOldImage(qrCodeOldImg.id)} className={`absolute top-1 right-1 px-2 py-1 rounded text-white text-xs ${isQrCodeDeleted ? 'bg-blue-600' : 'bg-red-600'}`}>
-                                  {isQrCodeDeleted ? 'ยกเลิก' : 'ลบ'}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDeleteOldImage(qrCodeOldImg.id)}
+                                  className={`absolute top-1 right-1 px-2 py-1 rounded text-white text-xs ${
+                                    isQrCodeDeleted ? 'bg-blue-600' : 'bg-red-600'
+                                  }`}
+                                >
+                                  {isQrCodeDeleted ? t('ยกเลิก', 'Undo') : t('ลบ', 'Delete')}
                                 </button>
                               )}
                             </div>
@@ -1204,12 +1428,16 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
 
                           {qrCodePreview && (
                             <div className="relative rounded-lg overflow-hidden border border-blue-400 bg-white">
-                              <img src={qrCodePreview} alt="Preview QR" className="w-full h-32 object-cover" />
+                              <img
+                                src={qrCodePreview}
+                                alt="Preview QR"
+                                className="w-full h-32 object-cover"
+                              />
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: '' }));
-                                  setStockLogFilesState(prev => {
+                                  setNewStockLogPreviews((prev) => ({ ...prev, [`${logKey}_qr`]: '' }));
+                                  setStockLogFilesState((prev) => {
                                     const next = { ...prev };
                                     delete next[`${logKey}_qr`];
                                     return next;
@@ -1217,7 +1445,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                 }}
                                 className="absolute top-1 right-1 bg-red-600 text-white px-2 py-1 rounded text-xs cursor-pointer"
                               >
-                                ยกเลิก
+                                {t('ยกเลิก', 'Cancel')}
                               </button>
                             </div>
                           )}
@@ -1225,17 +1453,27 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                           {!qrCodeOldImg && !qrCodePreview && isEditing && (
                             <label className="flex flex-col items-center justify-center border-2 border-dashed border-blue-300 hover:border-blue-500 bg-blue-50/50 hover:bg-blue-50 rounded-xl p-4 cursor-pointer transition text-center group">
                               <Camera className="w-8 h-8 text-blue-500 mb-1 group-hover:scale-110 transition" />
-                              <span className="text-xs font-bold text-blue-700">ถ่ายรูป / เลือกรูป QR Code</span>
-                              <span className="text-[10px] text-gray-500 mt-0.5">กดเพื่อเลือกจากอัลบั้มหรือเปิดกล้อง</span>
-                              <input 
-                                type="file" 
-                                name={`qrCodeImages_${log.id || logKey}`} 
-                                accept="image/*" 
+                              <span className="text-xs font-bold text-blue-700">
+                                {t('ถ่ายรูป / เลือกรูป QR Code', 'Take / Choose QR Code Photo')}
+                              </span>
+                              <span className="text-[10px] text-gray-500 mt-0.5">
+                                {t(
+                                  'กดเพื่อเลือกจากอัลบั้มหรือเปิดกล้อง',
+                                  'Tap to choose from gallery or camera'
+                                )}
+                              </span>
+                              <input
+                                type="file"
+                                name={`qrCodeImages_${log.id || logKey}`}
+                                accept="image/*"
                                 onChange={(e) => {
                                   const file = e.target.files?.[0];
                                   if (file) {
-                                    setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: URL.createObjectURL(file) }));
-                                    setStockLogFilesState(prev => ({
+                                    setNewStockLogPreviews((prev) => ({
+                                      ...prev,
+                                      [`${logKey}_qr`]: URL.createObjectURL(file),
+                                    }));
+                                    setStockLogFilesState((prev) => ({
                                       ...prev,
                                       [`${logKey}_qr`]: {
                                         file,
@@ -1246,28 +1484,36 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                     }));
                                   }
                                 }}
-                                className="hidden" 
+                                className="hidden"
                               />
                             </label>
                           )}
 
                           {!qrCodeOldImg && !qrCodePreview && !isEditing && (
-                            <p className="text-xs text-gray-400 italic">ไม่มีรูปภาพ</p>
+                            <p className="text-xs text-gray-400 italic">
+                              {t('ไม่มีรูปภาพ', 'No image')}
+                            </p>
                           )}
 
                           {qrCodeOldImg && !qrCodePreview && isEditing && !isQrCodeDeleted && (
                             <div className="pt-1">
                               <label className="text-[11px] text-blue-600 font-semibold cursor-pointer hover:underline block text-center">
-                                เปลี่ยนรูปใหม่ (เลือกจากอัลบั้ม/กล้อง)
-                                <input 
-                                  type="file" 
-                                  name={`qrCodeImages_${log.id || logKey}`} 
-                                  accept="image/*" 
+                                {t(
+                                  'เปลี่ยนรูปใหม่ (เลือกจากอัลบั้ม/กล้อง)',
+                                  'Replace photo (Gallery / Camera)'
+                                )}
+                                <input
+                                  type="file"
+                                  name={`qrCodeImages_${log.id || logKey}`}
+                                  accept="image/*"
                                   onChange={(e) => {
                                     const file = e.target.files?.[0];
                                     if (file) {
-                                      setNewStockLogPreviews(prev => ({ ...prev, [`${logKey}_qr`]: URL.createObjectURL(file) }));
-                                      setStockLogFilesState(prev => ({
+                                      setNewStockLogPreviews((prev) => ({
+                                        ...prev,
+                                        [`${logKey}_qr`]: URL.createObjectURL(file),
+                                      }));
+                                      setStockLogFilesState((prev) => ({
                                         ...prev,
                                         [`${logKey}_qr`]: {
                                           file,
@@ -1278,23 +1524,23 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
                                       }));
                                     }
                                   }}
-                                  className="hidden" 
+                                  className="hidden"
                                 />
                               </label>
                             </div>
                           )}
                         </div>
-
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <p className="text-xs text-gray-400 italic">ยังไม่มีประวัติการเบิกอะไหล่</p>
+              <p className="text-xs text-gray-400 italic">
+                {t('ยังไม่มีประวัติการเบิกอะไหล่', 'No spare parts log yet')}
+              </p>
             )}
           </div>
-
         </div>
 
         {isEditing && (
@@ -1307,12 +1553,12 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin shrink-0" />
-                  <span>กำลังบันทึก...</span>
+                  <span>{t('กำลังบันทึก...', 'Saving...')}</span>
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="w-5 h-5 shrink-0" />
-                  <span>บันทึกการเปลี่ยนแปลง</span>
+                  <span>{t('บันทึกการเปลี่ยนแปลง', 'Save Changes')}</span>
                 </>
               )}
             </button>
@@ -1321,20 +1567,23 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
       </form>
 
       {activeImageIndex !== null && allGalleryImages.length > 0 && (
-        <div 
+        <div
           className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center select-none overflow-hidden"
           onClick={() => setActiveImageIndex(null)}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUpOrLeave}
           onMouseLeave={handleMouseUpOrLeave}
         >
-          <div 
+          <div
             className="absolute top-0 left-0 right-0 h-16 bg-black/80 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between z-50 text-white border-b border-white/10"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2 sm:gap-3 overflow-hidden">
               <span className="text-xs sm:text-sm font-semibold tracking-wide text-white whitespace-nowrap">
-                รูปที่ {activeImageIndex + 1} จาก {allGalleryImages.length}
+                {t(
+                  `รูปที่ ${activeImageIndex + 1} จาก ${allGalleryImages.length}`,
+                  `Photo ${activeImageIndex + 1} of ${allGalleryImages.length}`
+                )}
               </span>
               {allGalleryImages[activeImageIndex]?.label && (
                 <span className="text-[10px] sm:text-xs text-gray-300 bg-white/10 px-2.5 py-1 rounded-lg border border-white/10 truncate max-w-[150px] sm:max-w-none">
@@ -1344,43 +1593,43 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
             </div>
 
             <div className="flex items-center gap-1 sm:gap-2">
-              <button 
-                type="button" 
-                onClick={handleZoomIn} 
+              <button
+                type="button"
+                onClick={handleZoomIn}
                 className="p-2 hover:bg-white/10 rounded-xl transition cursor-pointer text-gray-200 hover:text-white"
-                title="ซูมเข้า"
+                title={t('ซูมเข้า', 'Zoom in')}
               >
                 <ZoomIn className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
-              <button 
-                type="button" 
-                onClick={handleZoomOut} 
+              <button
+                type="button"
+                onClick={handleZoomOut}
                 className="p-2 hover:bg-white/10 rounded-xl transition cursor-pointer text-gray-200 hover:text-white"
-                title="ซูมออก"
+                title={t('ซูมออก', 'Zoom out')}
               >
                 <ZoomOut className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
-              <button 
-                type="button" 
-                onClick={handleRotate} 
+              <button
+                type="button"
+                onClick={handleRotate}
                 className="p-2 hover:bg-white/10 rounded-xl transition cursor-pointer text-gray-200 hover:text-white"
-                title="หมุนรูปภาพ"
+                title={t('หมุนรูปภาพ', 'Rotate image')}
               >
                 <RotateCw className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
-              <button 
-                type="button" 
-                onClick={handleDownloadImage} 
+              <button
+                type="button"
+                onClick={handleDownloadImage}
                 className="p-2 hover:bg-white/10 rounded-xl transition cursor-pointer text-gray-200 hover:text-white"
-                title="ดาวน์โหลดรูปภาพ"
+                title={t('ดาวน์โหลดรูปภาพ', 'Download image')}
               >
                 <Download className="w-4 h-4 sm:w-5 sm:h-5" />
               </button>
-              <button 
-                type="button" 
-                onClick={() => setActiveImageIndex(null)} 
+              <button
+                type="button"
+                onClick={() => setActiveImageIndex(null)}
                 className="p-2 hover:bg-red-600/80 rounded-xl transition cursor-pointer text-gray-200 hover:text-white ml-1"
-                title="ปิด"
+                title={t('ปิด', 'Close')}
               >
                 <X className="w-5 h-5 sm:w-6 sm:h-6" />
               </button>
@@ -1392,13 +1641,13 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
               type="button"
               onClick={handlePrevImage}
               className="absolute left-2 sm:left-6 top-1/2 -translate-y-1/2 p-2 sm:p-3.5 bg-black/50 hover:bg-black/80 text-white rounded-full transition z-50 cursor-pointer backdrop-blur-sm border border-white/10"
-              title="รูปก่อนหน้า"
+              title={t('รูปก่อนหน้า', 'Previous photo')}
             >
               <ChevronLeft className="w-5 h-5 sm:w-7 sm:h-7" />
             </button>
           )}
 
-          <div 
+          <div
             className="relative max-w-[90vw] max-h-[80vh] flex items-center justify-center overflow-hidden"
             onClick={(e) => e.stopPropagation()}
             onMouseDown={handleMouseDown}
@@ -1409,7 +1658,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
               style={{
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoomLevel}) rotate(${rotation}deg)`,
                 cursor: zoomLevel > 1 ? (isDragging ? 'grabbing' : 'grab') : 'default',
-                transition: isDragging ? 'none' : 'transform 0.2s ease-out'
+                transition: isDragging ? 'none' : 'transform 0.2s ease-out',
               }}
               className="max-h-[80vh] max-w-[90vw] object-contain rounded-lg shadow-2xl select-none"
               draggable={false}
@@ -1421,7 +1670,7 @@ export default function JobEditForm({ job, brands, categories = [], backupDevice
               type="button"
               onClick={handleNextImage}
               className="absolute right-2 sm:right-6 top-1/2 -translate-y-1/2 p-2 sm:p-3.5 bg-black/50 hover:bg-black/80 text-white rounded-full transition z-50 cursor-pointer backdrop-blur-sm border border-white/10"
-              title="รูปถัดไป"
+              title={t('รูปถัดไป', 'Next photo')}
             >
               <ChevronRight className="w-5 h-5 sm:w-7 sm:h-7" />
             </button>

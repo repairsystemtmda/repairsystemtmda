@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Job, SparePart, WithdrawnPart } from '@/types/inventory';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface SearchPartModalProps {
   isOpen: boolean;
@@ -20,12 +21,19 @@ export default function SearchPartModal({
   actionType,
   onSelectPart,
 }: SearchPartModalProps) {
+  const { t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // กรองอะไหล่กรณี RESTOCK (แสดงเฉพาะบอร์ดที่เคยถูกเบิกไปใน Job นี้)
   const availableParts = useMemo(() => {
-    if (actionType === 'RESTOCK' && selectedJob?.withdrawnParts && selectedJob.withdrawnParts.length > 0) {
-      const withdrawnPartIds = selectedJob.withdrawnParts.map((p: WithdrawnPart) => p.sparePartId);
+    if (
+      actionType === 'RESTOCK' &&
+      selectedJob?.withdrawnParts &&
+      selectedJob.withdrawnParts.length > 0
+    ) {
+      const withdrawnPartIds = selectedJob.withdrawnParts.map(
+        (p: WithdrawnPart) => p.sparePartId
+      );
       return spareParts.filter((part: SparePart) => withdrawnPartIds.includes(part.id));
     }
     return spareParts;
@@ -53,18 +61,23 @@ export default function SearchPartModal({
         <div className="flex justify-between items-center border-b border-slate-100 pb-3">
           <div>
             <h3 className="font-bold text-lg text-slate-800">
-              {actionType === 'WITHDRAW' ? 'เลือกบอร์ดอะไหล่' : 'เลือกบอร์ดที่ต้องการคืน'}
+              {actionType === 'WITHDRAW'
+                ? t('เลือกบอร์ดอะไหล่', 'Select Spare Board')
+                : t('เลือกบอร์ดที่ต้องการคืน', 'Select Board to Return')}
             </h3>
             {actionType === 'RESTOCK' && selectedJob && (
               <p className="text-xs text-emerald-600 mt-0.5">
-                แสดงรายการบอร์ดที่เคยเบิกไปในงานของคุณ {selectedJob.customerName}
+                {t(
+                  `แสดงรายการบอร์ดที่เคยเบิกไปในงานของคุณ ${selectedJob.customerName || ''}`,
+                  `Showing boards previously withdrawn for ${selectedJob.customerName || ''}`
+                )}
               </p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="text-slate-400 hover:text-slate-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 transition-colors"
+            className="text-slate-400 hover:text-slate-600 text-xl font-bold w-8 h-8 flex items-center justify-center rounded-full hover:bg-slate-100 transition-colors cursor-pointer"
           >
             ✕
           </button>
@@ -73,7 +86,10 @@ export default function SearchPartModal({
         {/* ช่องค้นหา */}
         <input
           type="text"
-          placeholder="ค้นหาด้วยชื่อบอร์ด, รหัสโค้ด, รุ่น หรือตำแหน่งจัดเก็บ..."
+          placeholder={t(
+            'ค้นหาด้วยชื่อบอร์ด, รหัสโค้ด, รุ่น หรือตำแหน่งจัดเก็บ...',
+            'Search by board name, code, model, or location...'
+          )}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
@@ -85,8 +101,11 @@ export default function SearchPartModal({
           {filteredParts.length === 0 ? (
             <div className="text-center py-10 text-slate-400 text-sm">
               {actionType === 'RESTOCK' && availableParts.length === 0
-                ? 'ไม่พบประวัติการเบิกบอร์ดในใบงานนี้'
-                : 'ไม่พบบอร์ดอะไหล่ที่ค้นหา'}
+                ? t(
+                    'ไม่พบประวัติการเบิกบอร์ดในใบงานนี้',
+                    'No board withdrawal history found for this job'
+                  )
+                : t('ไม่พบบอร์ดอะไหล่ที่ค้นหา', 'No matching spare boards found')}
             </div>
           ) : (
             filteredParts.map((part: SparePart) => (
@@ -103,13 +122,15 @@ export default function SearchPartModal({
                     {part.name}
                   </p>
                   <p className="text-xs text-slate-500">
-                    โค้ด: <span className="font-mono text-slate-700">{part.code || '-'}</span> | ตำแหน่ง:{' '}
+                    {t('โค้ด:', 'Code:')}{' '}
+                    <span className="font-mono text-slate-700">{part.code || '-'}</span> |{' '}
+                    {t('ตำแหน่ง:', 'Location:')}{' '}
                     <span className="font-medium text-slate-700">{part.location || '-'}</span>
                   </p>
                 </div>
                 <div className="text-right shrink-0">
                   <span className="inline-block text-xs font-semibold px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg">
-                    คงเหลือ: {part.stock}
+                    {t('คงเหลือ:', 'Stock:')} {part.stock}
                   </span>
                 </div>
               </div>

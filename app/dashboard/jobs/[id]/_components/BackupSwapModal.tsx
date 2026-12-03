@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Laptop, Search, X } from 'lucide-react';
+import { useLanguage } from '@/context/LanguageContext';
 import { JobSubmitButton, JobLinkButton } from './JobActionButton';
 
 interface BackupDeviceItem {
@@ -24,6 +25,7 @@ export default function BackupSwapModal({
   backupDevices,
   assignAction,
 }: BackupSwapModalProps) {
+  const { t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>(defaultBackupDeviceId || '');
 
@@ -34,7 +36,11 @@ export default function BackupSwapModal({
     const sn = String(dev.serialNumber || '').toLowerCase();
     const model = String(dev.model || '').toLowerCase();
     const status = String(dev.status || '').toLowerCase();
-    return sn.includes(normalizedQuery) || model.includes(normalizedQuery) || status.includes(normalizedQuery);
+    return (
+      sn.includes(normalizedQuery) ||
+      model.includes(normalizedQuery) ||
+      status.includes(normalizedQuery)
+    );
   });
 
   const selectedDevice = (backupDevices || []).find((dev) => dev.id === selectedDeviceId);
@@ -45,7 +51,7 @@ export default function BackupSwapModal({
         <div className="flex items-center justify-between border-b border-gray-100 pb-3">
           <h3 className="text-base sm:text-lg font-bold text-gray-900 flex items-center gap-2">
             <Laptop className="w-5 h-5 text-indigo-600 shrink-0" />
-            <span>เลือกเครื่องสำรองให้ลูกค้าใช้งาน</span>
+            <span>{t('เลือกเครื่องสำรองให้ลูกค้าใช้งาน', 'Select Loaner Unit for Customer')}</span>
           </h3>
           <JobLinkButton
             href={`/dashboard/jobs/${jobId}`}
@@ -61,7 +67,7 @@ export default function BackupSwapModal({
 
           <div className="space-y-2">
             <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              ค้นหาจาก S/N หรือรุ่น (Model)
+              {t('ค้นหาจาก S/N หรือรุ่น (Model)', 'Search by S/N or Model')}
             </label>
             <div className="relative">
               <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -69,7 +75,10 @@ export default function BackupSwapModal({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="พิมพ์ S/N (เช่น 4 ตัวท้าย) หรือชื่อรุ่น..."
+                placeholder={t(
+                  'พิมพ์ S/N (เช่น 4 ตัวท้าย) หรือชื่อรุ่น...',
+                  'Type S/N (e.g. last 4 digits) or model...'
+                )}
                 autoFocus
                 className="w-full pl-9 pr-8 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 focus:bg-white focus:ring-2 focus:ring-indigo-500/25 outline-none transition"
               />
@@ -78,7 +87,7 @@ export default function BackupSwapModal({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
-                  title="ล้างคำค้นหา"
+                  title={t('ล้างคำค้นหา', 'Clear search')}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -89,22 +98,28 @@ export default function BackupSwapModal({
           {selectedDevice && (
             <div className="px-3.5 py-2.5 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center justify-between gap-2 text-xs">
               <div className="text-indigo-950 font-semibold truncate">
-                เลือกแล้ว: <span>{selectedDevice.model}</span> —{' '}
-                <span className="font-mono font-bold">S/N: {selectedDevice.serialNumber}</span>
+                {t('เลือกแล้ว', 'Selected')}:{' '}
+                <span>{selectedDevice.model || t('ไม่ระบุรุ่น', 'Unknown Model')}</span> —{' '}
+                <span className="font-mono font-bold">
+                  S/N: {selectedDevice.serialNumber || '-'}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedDeviceId('')}
                 className="text-red-600 hover:text-red-700 font-bold shrink-0 cursor-pointer"
               >
-                ล้าง
+                {t('ล้าง', 'Clear')}
               </button>
             </div>
           )}
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-xs text-gray-500">
-              <span>รายการเครื่องสำรองจากคลัง ({filteredDevices.length} รายการ)</span>
+              <span>
+                {t('รายการเครื่องสำรองจากคลัง', 'Available loaner units')} ({filteredDevices.length}{' '}
+                {t('รายการ', 'items')})
+              </span>
             </div>
 
             <div className="max-h-52 overflow-y-auto border border-gray-200 rounded-xl divide-y divide-gray-100 bg-gray-50/50">
@@ -123,8 +138,14 @@ export default function BackupSwapModal({
                       }`}
                     >
                       <div className="min-w-0">
-                        <div className="font-bold truncate">{dev.model || 'ไม่ระบุรุ่น'}</div>
-                        <div className={`font-mono text-[11px] truncate ${isSelected ? 'text-indigo-100' : 'text-gray-500'}`}>
+                        <div className="font-bold truncate">
+                          {dev.model || t('ไม่ระบุรุ่น', 'Unknown Model')}
+                        </div>
+                        <div
+                          className={`font-mono text-[11px] truncate ${
+                            isSelected ? 'text-indigo-100' : 'text-gray-500'
+                          }`}
+                        >
                           S/N: {dev.serialNumber || '-'}
                         </div>
                       </div>
@@ -135,14 +156,19 @@ export default function BackupSwapModal({
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
-                        {isSelected ? '✓ เลือกอยู่' : dev.status || 'AVAILABLE'}
+                        {isSelected
+                          ? t('✓ เลือกอยู่', '✓ Selected')
+                          : dev.status || 'AVAILABLE'}
                       </span>
                     </button>
                   );
                 })
               ) : (
                 <div className="px-4 py-6 text-center text-xs text-gray-400">
-                  ไม่พบเครื่องสำรองที่ตรงกับ &ldquo;{searchQuery}&rdquo;
+                  {t(
+                    `ไม่พบเครื่องสำรองที่ตรงกับ "${searchQuery}"`,
+                    `No loaner units match "${searchQuery}"`
+                  )}
                 </div>
               )}
             </div>
@@ -150,24 +176,27 @@ export default function BackupSwapModal({
 
           {backupDevices.length === 0 && (
             <p className="text-xs text-red-500">
-              ⚠️ ไม่มีเครื่องสำรองว่างในขณะนี้ กรุณาเพิ่มเครื่องสำรองในเมนูเครื่องสำรองก่อน
+              {t(
+                '⚠️ ไม่มีเครื่องสำรองว่างในขณะนี้ กรุณาเพิ่มเครื่องสำรองในเมนูเครื่องสำรองก่อน',
+                '⚠️ No available loaner units at the moment. Please add a loaner unit in the loaner inventory menu first.'
+              )}
             </p>
           )}
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <JobLinkButton
               href={`/dashboard/jobs/${jobId}`}
-              loadingText="กำลังยกเลิก..."
+              loadingText={t('กำลังยกเลิก...', 'Cancelling...')}
               className="px-4 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold text-sm rounded-xl transition no-underline inline-flex items-center justify-center"
             >
-              ยกเลิก
+              {t('ยกเลิก', 'Cancel')}
             </JobLinkButton>
             <JobSubmitButton
-              loadingText="กำลังบันทึก..."
+              loadingText={t('กำลังบันทึก...', 'Saving...')}
               disabled={backupDevices.length === 0 || !selectedDeviceId}
               className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold text-sm rounded-xl shadow transition cursor-pointer flex items-center gap-2"
             >
-              ยืนยันให้ยืมเครื่องสำรอง
+              {t('ยืนยันให้ยืมเครื่องสำรอง', 'Confirm Loaner Assignment')}
             </JobSubmitButton>
           </div>
         </form>

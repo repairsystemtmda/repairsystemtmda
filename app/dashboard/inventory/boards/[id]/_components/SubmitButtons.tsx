@@ -4,15 +4,18 @@ import { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useFormStatus } from "react-dom";
 import { Loader2, Save, CheckCircle2, Edit3, X } from "lucide-react";
+import { useLanguage } from "@/context/LanguageContext";
 
 // 🌟 คอมโพเนนต์สำหรับจัดการ Dropdown และซ่อน/แสดงช่องกรอกชื่อประเภทอื่นๆ
-export function BoardTypeSelector({ 
-  boardTypesFromDb, 
-  initialValue 
-}: { 
-  boardTypesFromDb: any[]; 
+export function BoardTypeSelector({
+  boardTypesFromDb,
+  initialValue,
+}: {
+  boardTypesFromDb: any[];
   initialValue: string;
 }) {
+  const { t } = useLanguage();
+
   const isCustomInitial = Boolean(
     initialValue && !boardTypesFromDb.some((bt) => bt.name === initialValue)
   );
@@ -32,13 +35,20 @@ export function BoardTypeSelector({
         onChange={(e) => setSelectedValue(e.target.value)}
         className="w-full px-3.5 py-2.5 appearance-none bg-white border border-gray-300 rounded-xl text-base sm:text-sm font-bold text-gray-900 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 outline-none transition shadow-xs"
       >
-        <option value="">-- เลือกประเภทบอร์ดมาตรฐาน --</option>
+        <option value="">
+          {t("-- เลือกประเภทบอร์ดมาตรฐาน --", "-- Select Standard Board Type --")}
+        </option>
         {boardTypesFromDb.map((bt: any) => (
           <option key={bt.id || bt.name} value={bt.name}>
             {bt.name}
           </option>
         ))}
-        <option value="OTHER">OTHER (บอร์ดเสริม / อื่นๆ / กำหนดเอง)</option>
+        <option value="OTHER">
+          {t(
+            "OTHER (บอร์ดเสริม / อื่นๆ / กำหนดเอง)",
+            "OTHER (Auxiliary / Other / Custom)"
+          )}
+        </option>
       </select>
 
       {/* จะแสดงช่องกรอกข้อความนี้ก็ต่อเมื่อเลือก "OTHER" เท่านั้น */}
@@ -48,7 +58,10 @@ export function BoardTypeSelector({
           name="customBoardType"
           value={customValue}
           onChange={(e) => setCustomValue(e.target.value)}
-          placeholder="กรอกชื่อประเภทบอร์ดอื่นๆ..."
+          placeholder={t(
+            "กรอกชื่อประเภทบอร์ดอื่นๆ...",
+            "Enter custom board type name..."
+          )}
           required
           className="w-full px-3.5 py-2.5 bg-white border border-blue-300 rounded-xl text-xs font-semibold text-gray-900 outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-xs"
         />
@@ -58,7 +71,14 @@ export function BoardTypeSelector({
 }
 
 // 🌟 ปุ่มสลับโหมด "แก้ไขข้อมูล" แบบเคลียร์สถานะอัตโนมัติเมื่อ URL เปลี่ยน
-export function EditModeToggleButton({ partId, isEditing }: { partId: string; isEditing: boolean }) {
+export function EditModeToggleButton({
+  partId,
+  isEditing,
+}: {
+  partId: string;
+  isEditing: boolean;
+}) {
+  const { t } = useLanguage();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [loading, setLoading] = useState(false);
@@ -70,7 +90,7 @@ export function EditModeToggleButton({ partId, isEditing }: { partId: string; is
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
     setLoading(true);
-    
+
     if (isEditing) {
       router.push(`/dashboard/inventory/boards/${partId}`);
     } else {
@@ -88,12 +108,12 @@ export function EditModeToggleButton({ partId, isEditing }: { partId: string; is
         {loading ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin text-gray-700" />
-            <span>กำลังยกเลิก...</span>
+            <span>{t("กำลังยกเลิก...", "Canceling...")}</span>
           </>
         ) : (
           <>
             <X className="w-4 h-4" />
-            <span>ยกเลิกการแก้ไข</span>
+            <span>{t("ยกเลิกการแก้ไข", "Cancel Edit")}</span>
           </>
         )}
       </button>
@@ -109,12 +129,12 @@ export function EditModeToggleButton({ partId, isEditing }: { partId: string; is
       {loading ? (
         <>
           <Loader2 className="w-4 h-4 animate-spin text-white" />
-          <span>กำลังเปิดฟอร์ม...</span>
+          <span>{t("กำลังเปิดฟอร์ม...", "Opening form...")}</span>
         </>
       ) : (
         <>
           <Edit3 className="w-4 h-4" />
-          <span>แก้ไขข้อมูล</span>
+          <span>{t("แก้ไขข้อมูล", "Edit Details")}</span>
         </>
       )}
     </button>
@@ -123,6 +143,7 @@ export function EditModeToggleButton({ partId, isEditing }: { partId: string; is
 
 // 🌟 ปุ่มสำหรับการบันทึกการแก้ไขข้อมูลทั่วไป
 export function SaveEditButton() {
+  const { t } = useLanguage();
   const { pending } = useFormStatus();
 
   return (
@@ -138,12 +159,12 @@ export function SaveEditButton() {
       {pending ? (
         <>
           <Loader2 className="w-4 h-4 animate-spin text-white" />
-          <span>กำลังบันทึก...</span>
+          <span>{t("กำลังบันทึก...", "Saving...")}</span>
         </>
       ) : (
         <>
           <Save className="w-4 h-4" />
-          <span>บันทึกการแก้ไขข้อมูล</span>
+          <span>{t("บันทึกการแก้ไขข้อมูล", "Save Changes")}</span>
         </>
       )}
     </button>
@@ -152,6 +173,7 @@ export function SaveEditButton() {
 
 // 🌟 ปุ่มสำหรับการยืนยันปรับสต็อกด่วน
 export function AdjustStockButton() {
+  const { t } = useLanguage();
   const { pending } = useFormStatus();
 
   return (
@@ -167,12 +189,12 @@ export function AdjustStockButton() {
       {pending ? (
         <>
           <Loader2 className="w-4 h-4 animate-spin text-white" />
-          <span>กำลังบันทึก...</span>
+          <span>{t("กำลังบันทึก...", "Saving...")}</span>
         </>
       ) : (
         <>
           <CheckCircle2 className="w-4 h-4" />
-          <span>ยืนยันการปรับสต็อก</span>
+          <span>{t("ยืนยันการปรับสต็อก", "Confirm Adjustment")}</span>
         </>
       )}
     </button>

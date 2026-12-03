@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { useLanguage } from "@/context/LanguageContext";
 
 interface FilterLinkButtonProps {
   href: string;
@@ -12,11 +13,20 @@ interface FilterLinkButtonProps {
   loadingText?: string;
 }
 
-export function FilterLinkButton({ href, label, icon, className, loadingText = "กำลังโหลด..." }: FilterLinkButtonProps) {
+export function FilterLinkButton({
+  href,
+  label,
+  icon,
+  className,
+  loadingText,
+}: FilterLinkButtonProps) {
+  const { t } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
+
+  const resolvedLoadingText = loadingText ?? t("กำลังโหลด...", "Loading...");
 
   // รีเซ็ตสถานะ loading ทันทีเมื่อ path หรือ searchParams เปลี่ยนแปลง (โหลดหน้าเสร็จแล้ว)
   useEffect(() => {
@@ -38,7 +48,7 @@ export function FilterLinkButton({ href, label, icon, className, loadingText = "
       {isLoading ? (
         <>
           <Loader2 className="w-4 h-4 animate-spin flex-shrink-0" />
-          <span>{loadingText}</span>
+          <span>{resolvedLoadingText}</span>
         </>
       ) : (
         <>

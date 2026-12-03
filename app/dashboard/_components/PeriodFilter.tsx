@@ -3,12 +3,14 @@
 import { useTransition } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { useLanguage } from "@/context/LanguageContext";
 
 export default function PeriodFilter() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const currentPeriod = searchParams.get("period") || "all";
   const [isPending, startTransition] = useTransition();
+  const { t } = useLanguage();
 
   const handleSelectPeriod = (period: string) => {
     startTransition(() => {
@@ -17,11 +19,11 @@ export default function PeriodFilter() {
   };
 
   const periods = [
-    { key: "1m", label: "1 เดือน" },
-    { key: "3m", label: "3 เดือน" },
-    { key: "6m", label: "6 เดือน" },
-    { key: "1y", label: "1 ปี" },
-    { key: "all", label: "ทั้งหมด" },
+    { key: "1m", label: t("1 เดือน", "1 Month") },
+    { key: "3m", label: t("3 เดือน", "3 Months") },
+    { key: "6m", label: t("6 เดือน", "6 Months") },
+    { key: "1y", label: t("1 ปี", "1 Year") },
+    { key: "all", label: t("ทั้งหมด", "All") },
   ];
 
   return (

@@ -2,16 +2,18 @@ export const dynamic = 'force-dynamic';
 
 import { prisma } from '@/lib/prisma';
 import { redirect } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
 import WithdrawClient from './WithdrawClient';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const supabaseKey =
+  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 const supabase = createClient(supabaseUrl, supabaseKey);
 
-const BUCKET_NAME = "repair-images";
+const BUCKET_NAME = 'repair-images';
 
 interface WithdrawItemData {
   sparePartId: string;
@@ -27,15 +29,15 @@ const TRANSACTION_OPTIONS = {
 
 async function handleWithdrawAction(formData: FormData) {
   'use server';
-  
+
   const session = await getServerSession(authOptions);
-  const sessionUserId = session?.user?.id; 
+  const sessionUserId = session?.user?.id;
 
   let validUserId: string | null = null;
   if (sessionUserId) {
     const userInDb = await prisma.user.findUnique({
       where: { id: String(sessionUserId) },
-      select: { id: true }
+      select: { id: true },
     });
     if (userInDb) {
       validUserId = userInDb.id;
@@ -67,7 +69,7 @@ async function handleWithdrawAction(formData: FormData) {
     if (!base64Str || !base64Str.includes('base64,')) return null;
     const matches = base64Str.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
     if (!matches || matches.length !== 3) return null;
-    
+
     const buffer = Buffer.from(matches[2], 'base64');
     const ext = matches[1].split('/')[1] || 'jpg';
     const fileName = `${prefix}-${Date.now()}-${Math.random().toString(36).substring(2, 7)}.${ext}`;
@@ -118,10 +120,10 @@ async function handleWithdrawAction(formData: FormData) {
         } else {
           await tx.stockLog.update({
             where: { id: stockLogId },
-            data: { 
+            data: {
               quantity: log.quantity + quantity,
-              userId: validUserId || log.userId 
-            }
+              userId: validUserId || log.userId,
+            },
           });
         }
       } else {
@@ -137,13 +139,14 @@ async function handleWithdrawAction(formData: FormData) {
               quantity: item.quantity,
               type: 'RESTOCK',
               note: note || 'คืนอะไหล่เข้าคลัง (ทั่วไป)',
-              userId: validUserId, 
+              userId: validUserId,
             },
           });
         }
       }
     }, TRANSACTION_OPTIONS);
 
+    revalidatePath('/dashboard/inventory/boards');
     redirect('/dashboard/inventory/boards');
   }
 
@@ -161,10 +164,10 @@ async function handleWithdrawAction(formData: FormData) {
 
   if (purposeType === 'JOB' && jobId && jobId.trim() !== '') {
     const cleanId = jobId.trim();
-    
+
     const jobInDb = await prisma.job.findUnique({
       where: { id: cleanId },
-      select: { id: true }
+      select: { id: true },
     });
 
     if (jobInDb) {
@@ -172,7 +175,7 @@ async function handleWithdrawAction(formData: FormData) {
     } else {
       const backupInDb = await prisma.backupDevice.findUnique({
         where: { id: cleanId },
-        include: { jobs: { orderBy: { createdAt: 'desc' } } }
+        include: { jobs: { orderBy: { createdAt: 'desc' } } },
       });
 
       if (backupInDb) {
@@ -187,7 +190,7 @@ async function handleWithdrawAction(formData: FormData) {
               serialNumber: backupInDb.serialNumber || '',
               status: 'IN_REPAIR',
               backupDeviceId: backupInDb.id,
-            }
+            },
           });
           validJobId = newJob.id;
         }
@@ -233,7 +236,11 @@ async function handleWithdrawAction(formData: FormData) {
           sparePartId: item.sparePartId,
           quantity: -item.quantity,
           type: purposeType === 'JOB' ? 'USE_FOR_REPAIR' : 'GENERAL_WITHDRAW',
-          note: note || (purposeType === 'JOB' ? 'เบิกอะไหล่ซ่อมพร้อมหลักฐาน' : 'เบิกส่งสาขา/หน้างานทั่วไป'),
+          note:
+            note ||
+            (purposeType === 'JOB'
+              ? 'เบิกอะไหล่ซ่อมพร้อมหลักฐาน'
+              : 'เบิกส่งสาขา/หน้างานทั่วไป'),
           userId: validUserId,
         },
       });
@@ -253,6 +260,10 @@ async function handleWithdrawAction(formData: FormData) {
     }
   }, TRANSACTION_OPTIONS);
 
+  revalidatePath('/dashboard/inventory/boards');
+  if (validJobId) {
+    revalidatePath(`/dashboard/jobs/${validJobId}`);
+  }
   redirect('/dashboard/inventory/boards');
 }
 
@@ -263,33 +274,44 @@ export default async function WithdrawPage() {
 
   const jobsFromDb = await prisma.job.findMany({
     where: {
-      status: { 
+      status: {
         notIn: [
-          'DELETED', 'CANCEL', 'CANCELED', 'REMOVE', 'EXCLUDED', 'INACTIVE',
-          'COMPLETED', 'SUCCESS', 'CLOSED', 'DELIVERED', 'FINISH', 'DONE',
-          'IN_USE', 'BORROWED'
-        ] 
+          'DELETED',
+          'CANCEL',
+          'CANCELED',
+          'REMOVE',
+          'EXCLUDED',
+          'INACTIVE',
+          'COMPLETED',
+          'SUCCESS',
+          'CLOSED',
+          'DELIVERED',
+          'FINISH',
+          'DONE',
+          'IN_USE',
+          'BORROWED',
+        ],
       },
       NOT: {
         OR: [
           { customerName: { contains: 'เครื่องสำรอง' } },
           { customerName: { contains: 'ซ่อมบำรุงในคลัง' } },
           { customerName: { startsWith: '[' } },
-          { status: { contains: 'BACKUP' } }
-        ]
-      }
+          { status: { contains: 'BACKUP' } },
+        ],
+      },
     },
     orderBy: { createdAt: 'desc' },
     include: {
       stockLogs: {
         include: {
           sparePart: true,
-        }
-      }
-    }
+        },
+      },
+    },
   });
 
-  const formattedJobs = jobsFromDb.map(job => {
+  const formattedJobs = jobsFromDb.map((job) => {
     const fullSn = job.serialNumber || '';
     const snLast4 = fullSn.length >= 4 ? fullSn.slice(-4) : fullSn;
 
@@ -300,25 +322,25 @@ export default async function WithdrawPage() {
       model: job.model || '-',
       serialNumber: fullSn,
       serialNumberLast4: snLast4,
-      status: job.status, 
-      withdrawnParts: job.stockLogs.map(log => ({
+      status: job.status,
+      withdrawnParts: job.stockLogs.map((log) => ({
         stockLogId: log.id,
         sparePartId: log.sparePartId,
         sparePartName: log.sparePart.name,
         sparePartCode: log.sparePart.code,
-        quantity: Math.abs(log.quantity)
-      }))
+        quantity: Math.abs(log.quantity),
+      })),
     };
   });
 
   const backupsFromDb = await prisma.backupDevice.findMany({
     where: {
       status: {
-        in: ['MAINTENANCE', 'IN_REPAIR']
+        in: ['MAINTENANCE', 'IN_REPAIR'],
       },
       serialNumber: {
-        not: ''
-      }
+        not: '',
+      },
     },
     orderBy: { createdAt: 'desc' },
     include: {
@@ -327,20 +349,23 @@ export default async function WithdrawPage() {
         include: {
           stockLogs: {
             include: {
-              sparePart: true
-            }
-          }
-        }
-      }
-    }
+              sparePart: true,
+            },
+          },
+        },
+      },
+    },
   });
 
   const formattedBackups = backupsFromDb
-    .filter(backup => backup.serialNumber && backup.serialNumber.trim() !== '' && backup.serialNumber !== '-')
-    .map(backup => {
+    .filter(
+      (backup) =>
+        backup.serialNumber && backup.serialNumber.trim() !== '' && backup.serialNumber !== '-'
+    )
+    .map((backup) => {
       const fullSn = backup.serialNumber || '';
       const snLast4 = fullSn.length >= 4 ? fullSn.slice(-4) : fullSn;
-      const associatedStockLogs = backup.jobs.flatMap(j => j.stockLogs);
+      const associatedStockLogs = backup.jobs.flatMap((j) => j.stockLogs);
       const targetId = backup.jobs[0]?.id || backup.id;
 
       return {
@@ -350,24 +375,24 @@ export default async function WithdrawPage() {
         model: backup.model || '-',
         serialNumber: fullSn,
         serialNumberLast4: snLast4,
-        status: `BACKUP_${backup.status}`, 
-        withdrawnParts: associatedStockLogs.map(log => ({
+        status: `BACKUP_${backup.status}`,
+        withdrawnParts: associatedStockLogs.map((log) => ({
           stockLogId: log.id,
           sparePartId: log.sparePartId,
           sparePartName: log.sparePart.name,
           sparePartCode: log.sparePart.code,
-          quantity: Math.abs(log.quantity)
-        }))
+          quantity: Math.abs(log.quantity),
+        })),
       };
     });
 
   const allJobs = [...formattedJobs, ...formattedBackups];
 
   return (
-    <WithdrawClient 
-      spareParts={spareParts} 
-      jobs={allJobs} 
-      actionHandler={handleWithdrawAction} 
+    <WithdrawClient
+      spareParts={spareParts}
+      jobs={allJobs}
+      actionHandler={handleWithdrawAction}
     />
   );
 }

@@ -12,6 +12,7 @@ import {
   X,
   Loader2,
 } from 'lucide-react';
+import { useLanguage } from '@/context/LanguageContext';
 
 export interface StandardFlowJobState {
   id: string;
@@ -37,6 +38,9 @@ export default function StandardFlowController({
   initialJob,
   statusLabels,
 }: StandardFlowControllerProps) {
+  const { locale, t } = useLanguage();
+  const dateLocale = locale === 'en' ? 'en-US' : 'th-TH';
+
   const [jobState, setJobState] = useState<StandardFlowJobState>(initialJob);
   const [isCompleteModalOpen, setIsCompleteModalOpen] = useState(false);
   const [selectedChoice, setSelectedChoice] = useState<CompletionChoice>('FULL_TEST_PASS');
@@ -64,11 +68,12 @@ export default function StandardFlowController({
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || 'บันทึกสถานะไม่สำเร็จ');
+        throw new Error(data.error || t('บันทึกสถานะไม่สำเร็จ', 'Failed to save status'));
       }
       return await res.json().catch(() => ({}));
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึก';
+      const message =
+        err instanceof Error ? err.message : t('เกิดข้อผิดพลาดในการบันทึก', 'An error occurred while saving');
       setErrorMsg(message);
       throw err;
     } finally {
@@ -81,12 +86,14 @@ export default function StandardFlowController({
     setErrorMsg(null);
 
     if (selectedChoice === 'REPAIRED' && !repairDetail.trim()) {
-      setErrorMsg('กรุณากรอกข้อมูลการซ่อม');
+      setErrorMsg(t('กรุณากรอกข้อมูลการซ่อม', 'Please enter repair details'));
       return;
     }
 
     if (selectedChoice === 'NEW_UNIT' && !newUnitSn.trim()) {
-      setErrorMsg('กรุณากรอก Serial Number (S/N) เครื่องใหม่');
+      setErrorMsg(
+        t('กรุณากรอก Serial Number (S/N) เครื่องใหม่', 'Please enter the new unit Serial Number (S/N)')
+      );
       return;
     }
 
@@ -102,10 +109,10 @@ export default function StandardFlowController({
     setIsCompleteModalOpen(false);
     setFeedbackMsg(
       selectedChoice === 'FULL_TEST_PASS'
-        ? 'อัปเดตเป็น ซ่อมเสร็จ (1. Full test ผ่าน) เรียบร้อยแล้ว'
+        ? t('อัปเดตเป็น ซ่อมเสร็จ (1. Full test ผ่าน) เรียบร้อยแล้ว', 'Updated to Completed (1. Full test passed)')
         : selectedChoice === 'REPAIRED'
-          ? 'อัปเดตเป็น ซ่อมเสร็จ (2. ซ่อม.) เรียบร้อยแล้ว'
-          : 'อัปเดตเป็น ซ่อมเสร็จ (3. ให้เครื่องใหม่) เรียบร้อยแล้ว'
+          ? t('อัปเดตเป็น ซ่อมเสร็จ (2. ซ่อม.) เรียบร้อยแล้ว', 'Updated to Completed (2. Repaired)')
+          : t('อัปเดตเป็น ซ่อมเสร็จ (3. ให้เครื่องใหม่) เรียบร้อยแล้ว', 'Updated to Completed (3. Replacement unit)')
     );
 
     try {
@@ -130,7 +137,12 @@ export default function StandardFlowController({
 
     setJobState(nextState);
     setShippingModalMode(null);
-    setFeedbackMsg('อัปเดตเป็น ส่งมอบคืนลูกค้า (ลูกค้ารับเอง) เรียบร้อยแล้ว');
+    setFeedbackMsg(
+      t(
+        'อัปเดตเป็น ส่งมอบคืนลูกค้า (ลูกค้ารับเอง) เรียบร้อยแล้ว',
+        'Updated to Returned (Customer Pickup)'
+      )
+    );
 
     try {
       await persistJobPatch({
@@ -145,7 +157,9 @@ export default function StandardFlowController({
   const handleConfirmStatus11 = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!trackingNumber.trim()) {
-      setErrorMsg('กรุณากรอกเลขพัสดุสำหรับจัดส่งขนส่ง');
+      setErrorMsg(
+        t('กรุณากรอกเลขพัสดุสำหรับจัดส่งขนส่ง', 'Please enter a tracking number for shipping')
+      );
       return;
     }
 
@@ -159,7 +173,12 @@ export default function StandardFlowController({
 
     setJobState(nextState);
     setShippingModalMode(null);
-    setFeedbackMsg('อัปเดตเป็น ส่งมอบคืนลูกค้า (จัดส่งขนส่ง) เรียบร้อยแล้ว');
+    setFeedbackMsg(
+      t(
+        'อัปเดตเป็น ส่งมอบคืนลูกค้า (จัดส่งขนส่ง) เรียบร้อยแล้ว',
+        'Updated to Returned (Shipped)'
+      )
+    );
 
     try {
       await persistJobPatch({
@@ -177,7 +196,8 @@ export default function StandardFlowController({
     if (jobState.completionOption === 'FULL_TEST_PASS') {
       return (
         <div className="text-xs bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-emerald-200">
-          รายการที่เลือกตอนซ่อมเสร็จ: <strong className="text-white">1. Full test ผ่าน</strong>
+          {t('รายการที่เลือกตอนซ่อมเสร็จ', 'Selected completion option')}:{' '}
+          <strong className="text-white">{t('1. Full test ผ่าน', '1. Full test passed')}</strong>
         </div>
       );
     }
@@ -185,10 +205,13 @@ export default function StandardFlowController({
       return (
         <div className="text-xs bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-emerald-200 space-y-1">
           <div>
-            รายการที่เลือกตอนซ่อมเสร็จ: <strong className="text-white">2. ซ่อม.</strong>
+            {t('รายการที่เลือกตอนซ่อมเสร็จ', 'Selected completion option')}:{' '}
+            <strong className="text-white">{t('2. ซ่อม.', '2. Repaired')}</strong>
           </div>
           {jobState.repairNote && (
-            <div className="text-indigo-100">ข้อมูลการซ่อม: {jobState.repairNote}</div>
+            <div className="text-indigo-100">
+              {t('ข้อมูลการซ่อม', 'Repair details')}: {jobState.repairNote}
+            </div>
           )}
         </div>
       );
@@ -196,10 +219,13 @@ export default function StandardFlowController({
     return (
       <div className="text-xs bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-emerald-200 space-y-1">
         <div>
-          รายการที่เลือกตอนซ่อมเสร็จ: <strong className="text-white">3. ให้เครื่องใหม่</strong>
+          {t('รายการที่เลือกตอนซ่อมเสร็จ', 'Selected completion option')}:{' '}
+          <strong className="text-white">{t('3. ให้เครื่องใหม่', '3. Replacement unit')}</strong>
         </div>
         {jobState.newSerialNumber && (
-          <div className="font-mono text-amber-200">S/N เครื่องใหม่: {jobState.newSerialNumber}</div>
+          <div className="font-mono text-amber-200">
+            {t('S/N เครื่องใหม่', 'New unit S/N')}: {jobState.newSerialNumber}
+          </div>
         )}
       </div>
     );
@@ -214,17 +240,20 @@ export default function StandardFlowController({
           </div>
           <div>
             <h3 className="text-base font-bold text-white tracking-wide">
-              ระบบควบคุมขั้นตอนงานซ่อม ({jobState.category || 'อุปกรณ์'}
+              {t('ระบบควบคุมขั้นตอนงานซ่อม', 'Repair Workflow Controller')} (
+              {jobState.category || t('อุปกรณ์', 'Device')}
               {jobState.brandName ? ` · ${jobState.brandName}` : ''})
             </h3>
             <p className="text-xs text-indigo-200">
-              เส้นทาง: PENDING → ซ่อมเสร็จ → ส่งมอบคืนลูกค้า (ลูกค้ารับเอง) หรือ ส่งมอบคืนลูกค้า
-              (จัดส่งขนส่ง)
+              {t(
+                'เส้นทาง: PENDING → ซ่อมเสร็จ → ส่งมอบคืนลูกค้า (ลูกค้ารับเอง) หรือ ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)',
+                'Flow: PENDING → Completed → Returned (Customer Pickup) or Returned (Shipped)'
+              )}
             </p>
           </div>
         </div>
         <div className="text-xs bg-white/10 px-3 py-2 rounded-xl text-blue-100 border border-white/15 flex items-center justify-between sm:justify-start gap-2 backdrop-blur-md">
-          <span className="text-slate-300">สถานะปัจจุบัน:</span>
+          <span className="text-slate-300">{t('สถานะปัจจุบัน', 'Current Status')}:</span>
           <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/25 text-emerald-300 font-semibold border border-emerald-500/40 text-center">
             {statusLabels[jobState.status] || jobState.status}
           </span>
@@ -268,14 +297,17 @@ export default function StandardFlowController({
               className="w-full sm:w-auto justify-center px-5 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-md transition flex items-center gap-2 cursor-pointer border border-emerald-400/35"
             >
               <CheckCircle2 className="w-4 h-4 text-emerald-100" />
-              ซ่อมเสร็จ
+              {t('ซ่อมเสร็จ', 'Mark Completed')}
             </button>
           )}
 
           {isCompletedStep && (
             <div className="w-full p-4 bg-emerald-500/15 border border-emerald-500/40 rounded-xl space-y-3">
               <p className="text-xs sm:text-sm font-bold text-emerald-300">
-                ซ่อมเสร็จแล้ว — เลือกขั้นตอนถัดไปเพื่อปิดงาน:
+                {t(
+                  'ซ่อมเสร็จแล้ว — เลือกขั้นตอนถัดไปเพื่อปิดงาน:',
+                  'Completed — Choose the next step to close the job:'
+                )}
               </p>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <button
@@ -284,7 +316,7 @@ export default function StandardFlowController({
                   className="w-full sm:w-auto justify-center px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow transition cursor-pointer flex items-center gap-2 border border-emerald-400/30"
                 >
                   <Store className="w-4 h-4" />
-                  ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)
+                  {t('ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)', 'Returned (Customer Pickup)')}
                 </button>
                 <button
                   type="button"
@@ -295,7 +327,7 @@ export default function StandardFlowController({
                   className="w-full sm:w-auto justify-center px-4 py-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-xs sm:text-sm shadow transition cursor-pointer flex items-center gap-2 border border-blue-400/30"
                 >
                   <Truck className="w-4 h-4" />
-                  ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)
+                  {t('ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)', 'Returned (Shipped)')}
                 </button>
               </div>
             </div>
@@ -309,21 +341,23 @@ export default function StandardFlowController({
             <div className="flex items-center gap-2">
               <PackageCheck className="w-5 h-5 text-emerald-400 shrink-0" />
               <span>
-                ปิดงานเรียบร้อยแล้ว:{' '}
+                {t('ปิดงานเรียบร้อยแล้ว', 'Job closed')}:{' '}
                 <span className="text-white underline">
                   {jobState.status === '10'
-                    ? 'ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)'
-                    : 'ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)'}
+                    ? t('ส่งมอบคืนลูกค้า (ลูกค้ารับเอง)', 'Returned (Customer Pickup)')
+                    : t('ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)', 'Returned (Shipped)')}
                 </span>
               </span>
             </div>
             {jobState.status === '11' && jobState.trackingNumber && (
-              <div className="pl-7 font-mono text-sky-200">เลขพัสดุ: {jobState.trackingNumber}</div>
+              <div className="pl-7 font-mono text-sky-200">
+                {t('เลขพัสดุ', 'Tracking No.')}: {jobState.trackingNumber}
+              </div>
             )}
           </div>
           {jobState.closedAt && (
             <span className="text-xs text-emerald-300/80">
-              อัปเดตเมื่อ: {new Date(jobState.closedAt).toLocaleString('th-TH')}
+              {t('อัปเดตเมื่อ', 'Updated at')}: {new Date(jobState.closedAt).toLocaleString(dateLocale)}
             </span>
           )}
         </div>
@@ -337,7 +371,7 @@ export default function StandardFlowController({
           >
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <h4 className="text-base sm:text-lg font-bold text-gray-900">
-                ยืนยันเข้าสู่สถานะ ซ่อมเสร็จ
+                {t('ยืนยันเข้าสู่สถานะ ซ่อมเสร็จ', 'Confirm Mark as Completed')}
               </h4>
               <button
                 type="button"
@@ -372,9 +406,14 @@ export default function StandardFlowController({
                 <div className="space-y-0.5">
                   <div className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    1. Full test ผ่าน
+                    {t('1. Full test ผ่าน', '1. Full test passed')}
                   </div>
-                  <p className="text-xs text-gray-500">ทดสอบการทำงานครบถ้วนและผ่านเกณฑ์</p>
+                  <p className="text-xs text-gray-500">
+                    {t(
+                      'ทดสอบการทำงานครบถ้วนและผ่านเกณฑ์',
+                      'Full functionality tested and passed'
+                    )}
+                  </p>
                 </div>
               </label>
 
@@ -396,9 +435,11 @@ export default function StandardFlowController({
                   <div className="space-y-0.5">
                     <div className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                       <Wrench className="w-4 h-4 text-blue-600" />
-                      2. ซ่อม.
+                      {t('2. ซ่อม.', '2. Repaired')}
                     </div>
-                    <p className="text-xs text-gray-500">บันทึกข้อมูลการซ่อมที่ดำเนินการ</p>
+                    <p className="text-xs text-gray-500">
+                      {t('บันทึกข้อมูลการซ่อมที่ดำเนินการ', 'Record repair work performed')}
+                    </p>
                   </div>
                 </div>
                 {selectedChoice === 'REPAIRED' && (
@@ -407,7 +448,7 @@ export default function StandardFlowController({
                       rows={2}
                       value={repairDetail}
                       onChange={(e) => setRepairDetail(e.target.value)}
-                      placeholder="กรอกข้อมูลการซ่อม..."
+                      placeholder={t('กรอกข้อมูลการซ่อม...', 'Enter repair details...')}
                       className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-medium text-gray-900 focus:border-blue-500 outline-none"
                     />
                   </div>
@@ -432,10 +473,13 @@ export default function StandardFlowController({
                   <div className="space-y-0.5">
                     <div className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                       <Sparkles className="w-4 h-4 text-amber-600" />
-                      3. ให้เครื่องใหม่
+                      {t('3. ให้เครื่องใหม่', '3. Replacement unit')}
                     </div>
                     <p className="text-xs text-gray-500">
-                      ระบุ S/N เครื่องใหม่ที่ให้ลูกค้า (ไม่นับเครื่องเสียเป็นสต็อกเครื่องสำรอง)
+                      {t(
+                        'ระบุ S/N เครื่องใหม่ที่ให้ลูกค้า (ไม่นับเครื่องเสียเป็นสต็อกเครื่องสำรอง)',
+                        'Enter replacement S/N for customer (faulty unit is not added to loaner stock)'
+                      )}
                     </p>
                   </div>
                 </div>
@@ -445,7 +489,10 @@ export default function StandardFlowController({
                       type="text"
                       value={newUnitSn}
                       onChange={(e) => setNewUnitSn(e.target.value)}
-                      placeholder="กรอกข้อความ S/N เครื่องใหม่..."
+                      placeholder={t(
+                        'กรอกข้อความ S/N เครื่องใหม่...',
+                        'Enter new unit S/N...'
+                      )}
                       className="w-full px-3 py-2 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-gray-900 focus:border-amber-500 outline-none"
                     />
                   </div>
@@ -459,13 +506,13 @@ export default function StandardFlowController({
                 onClick={() => setIsCompleteModalOpen(false)}
                 className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
               >
-                ยกเลิก
+                {t('ยกเลิก', 'Cancel')}
               </button>
               <button
                 type="submit"
                 className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs sm:text-sm shadow-sm cursor-pointer"
               >
-                ยืนยัน ซ่อมเสร็จ
+                {t('ยืนยัน ซ่อมเสร็จ', 'Confirm Completed')}
               </button>
             </div>
           </form>
@@ -480,7 +527,7 @@ export default function StandardFlowController({
           >
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <h4 className="text-base sm:text-lg font-bold text-gray-900">
-                ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)
+                {t('ส่งมอบคืนลูกค้า (จัดส่งขนส่ง)', 'Returned (Shipped)')}
               </h4>
               <button
                 type="button"
@@ -499,13 +546,13 @@ export default function StandardFlowController({
 
             <div className="space-y-1.5">
               <label className="block text-xs sm:text-sm font-bold text-gray-700">
-                เลขพัสดุ (Tracking Number) *
+                {t('เลขพัสดุ (Tracking Number)', 'Tracking Number')} *
               </label>
               <input
                 type="text"
                 value={trackingNumber}
                 onChange={(e) => setTrackingNumber(e.target.value)}
-                placeholder="กรอกเลขพัสดุ..."
+                placeholder={t('กรอกเลขพัสดุ...', 'Enter tracking number...')}
                 className="w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-gray-900 focus:border-blue-500 outline-none"
               />
             </div>
@@ -516,13 +563,13 @@ export default function StandardFlowController({
                 onClick={() => setShippingModalMode(null)}
                 className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
               >
-                ยกเลิก
+                {t('ยกเลิก', 'Cancel')}
               </button>
               <button
                 type="submit"
                 className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs sm:text-sm shadow-sm cursor-pointer"
               >
-                ยืนยันจัดส่งขนส่ง
+                {t('ยืนยันจัดส่งขนส่ง', 'Confirm Shipping')}
               </button>
             </div>
           </form>

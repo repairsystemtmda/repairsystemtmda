@@ -3,6 +3,7 @@
 import React, { useTransition, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface LogsPaginationProps {
   page: number;
@@ -20,6 +21,7 @@ export default function LogsPagination({
   selectedType,
 }: LogsPaginationProps) {
   const router = useRouter();
+  const { t } = useLanguage();
   const [isPending, startTransition] = useTransition();
   const [loadingTarget, setLoadingTarget] = useState<number | null>(null);
 
@@ -44,9 +46,14 @@ export default function LogsPagination({
   return (
     <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-4 max-w-full overflow-hidden">
       <div className="text-xs font-extrabold text-gray-700 text-center sm:text-left">
-        แสดงหน้า <strong className="text-gray-900 font-black">{page}</strong> จากทั้งหมด{' '}
-        <strong className="text-gray-900 font-black">{totalPages}</strong> หน้า (พบรายการทั้งหมด{' '}
-        {totalItems} รายการ)
+        <span>{t('แสดงหน้า', 'Page')} </span>
+        <strong className="text-gray-900 font-black">{page}</strong>
+        <span> {t('จากทั้งหมด', 'of')} </span>
+        <strong className="text-gray-900 font-black">{totalPages}</strong>
+        <span> {t('หน้า', 'pages')} </span>
+        <span>
+          ({t('พบรายการทั้งหมด', 'Total')} {totalItems} {t('รายการ', 'items')})
+        </span>
       </div>
 
       <div className="w-full sm:w-auto max-w-full overflow-x-auto pb-1 sm:pb-0">
@@ -62,7 +69,7 @@ export default function LogsPagination({
             ) : (
               <ChevronLeft className="w-4 h-4 font-bold" />
             )}
-            <span>ก่อนหน้า</span>
+            <span>{t('ก่อนหน้า', 'Previous')}</span>
           </button>
 
           {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
@@ -94,7 +101,7 @@ export default function LogsPagination({
             disabled={page >= totalPages || isPending}
             className="px-3 py-2 bg-white border border-gray-200 rounded-xl text-xs font-extrabold text-gray-800 hover:bg-gray-100 transition flex items-center gap-1 shadow-xs shrink-0 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
           >
-            <span>ถัดไป</span>
+            <span>{t('ถัดไป', 'Next')}</span>
             {activeLoadingPage === Math.min(page + 1, totalPages) ? (
               <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
             ) : (

@@ -5,6 +5,7 @@ import { useFormStatus } from 'react-dom';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface JobActionButtonProps {
   children: React.ReactNode;
@@ -16,11 +17,13 @@ interface JobActionButtonProps {
 // 🌟 ปุ่ม Submit สำหรับ Form (แสดง Loader2 + ปิดปุ่มอัตโนมัติเมื่อกดส่ง Form)
 export function JobSubmitButton({
   children,
-  loadingText = 'กำลังบันทึก...',
+  loadingText,
   className = '',
   disabled = false,
 }: JobActionButtonProps) {
+  const { t } = useLanguage();
   const { pending } = useFormStatus();
+  const resolvedLoadingText = loadingText ?? t('กำลังบันทึก...', 'Saving...');
 
   return (
     <button
@@ -31,7 +34,7 @@ export function JobSubmitButton({
       {pending ? (
         <>
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-          <span>{loadingText}</span>
+          <span>{resolvedLoadingText}</span>
         </>
       ) : (
         children
@@ -44,7 +47,7 @@ export function JobSubmitButton({
 export function JobLinkButton({
   href,
   children,
-  loadingText = 'กำลังดำเนินการ...',
+  loadingText,
   className = '',
 }: {
   href: string;
@@ -52,9 +55,11 @@ export function JobLinkButton({
   loadingText?: string;
   className?: string;
 }) {
+  const { t } = useLanguage();
   const [loading, setLoading] = useState(false);
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const resolvedLoadingText = loadingText ?? t('กำลังดำเนินการ...', 'Processing...');
 
   // รีเซ็ตสถานะ loading ทันทีเมื่อ URL หรือ Query เปลี่ยนแปลง (เช่น กดยกเลิกปิด Modal)
   useEffect(() => {
@@ -70,7 +75,7 @@ export function JobLinkButton({
       {loading ? (
         <>
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-          <span>{loadingText}</span>
+          <span>{resolvedLoadingText}</span>
         </>
       ) : (
         children
