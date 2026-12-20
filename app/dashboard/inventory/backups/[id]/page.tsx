@@ -18,15 +18,15 @@ const CLOSED_JOB_STATUSES = [
   'CANCELLED',
 ];
 
-export default async function BackupDeviceDetailPage({ 
-  params 
-}: { 
-  params: Promise<{ id: string }> 
+export default async function BackupDeviceDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
 
   const initialDevice = await prisma.backupDevice.findUnique({
-    where: { id }
+    where: { id },
   });
 
   if (!initialDevice) {
@@ -45,8 +45,8 @@ export default async function BackupDeviceDetailPage({
           where: { backupDeviceId: id },
           orderBy: { createdAt: 'desc' },
           take: 5,
-        }
-      }
+        },
+      },
     });
   } else {
     const rawDevice = await prisma.backupDevice.findUnique({
@@ -60,20 +60,20 @@ export default async function BackupDeviceDetailPage({
               { backupDeviceId: id },
               { status: 'SWAPPED_PERMANENT' },
               { status: 'FINAL_SWAPPED_PERMANENT' },
-              { customerName: { contains: 'ซ่อมบำรุงในคลัง' } }
-            ]
+              { customerName: { contains: 'ซ่อมบำรุงในคลัง' } },
+            ],
           },
           include: {
             stockLogs: {
               include: {
                 sparePart: true,
                 images: true,
-              }
-            }
+              },
+            },
           },
-          orderBy: { createdAt: 'desc' }
-        }
-      }
+          orderBy: { createdAt: 'desc' },
+        },
+      },
     });
     device = rawDevice;
   }
@@ -83,7 +83,9 @@ export default async function BackupDeviceDetailPage({
   }
 
   const linkedJob = Array.isArray(device.jobs)
-    ? device.jobs.find((j: any) => !CLOSED_JOB_STATUSES.includes(String(j?.status || '').toUpperCase())) || device.jobs[0]
+    ? device.jobs.find(
+        (j: any) => !CLOSED_JOB_STATUSES.includes(String(j?.status || '').toUpperCase())
+      ) || device.jobs[0]
     : null;
 
   const displayDevice = {
@@ -93,7 +95,7 @@ export default async function BackupDeviceDetailPage({
   };
 
   const brands = await prisma.brand.findMany({
-    orderBy: { name: 'asc' }
+    orderBy: { name: 'asc' },
   });
 
   const spareParts = await prisma.sparePart.findMany({
@@ -106,23 +108,12 @@ export default async function BackupDeviceDetailPage({
       boardSerialNumber: true,
       stock: true,
     },
-    orderBy: { name: 'asc' }
+    orderBy: { name: 'asc' },
   });
-
-  const statusLabels: Record<string, string> = {
-    AVAILABLE: 'พร้อมใช้งาน (ในคลัง)',
-    IN_USE: 'กำลังถูกยืมใช้งาน',
-    MAINTENANCE: 'กำลังซ่อมบำรุง / เครื่องเสีย',
-    WAITING_DEYE_SEND: 'รอส่ง Deye',
-    SENT_TO_DEYE: 'ส่งเครื่องไป Deye แล้ว',
-    WAITING_DEYE_RETURN: 'รอส่งเครื่องกลับ',
-    COMPLETED_BY_DEYE: 'ซ่อมเสร็จกลับมาแล้ว',
-    SWAPPED_PERMANENT: 'สลับเปลี่ยนเครื่องสำรองให้ถาวร'
-  };
 
   async function updateAction(deviceId: string, formData: FormData) {
     'use server';
-    
+
     const status = formData.get('status') as string;
 
     const cookieStore = await cookies();
@@ -132,7 +123,8 @@ export default async function BackupDeviceDetailPage({
     try {
       const session = await getServerSession();
       if (session?.user) {
-        const sessionIdentifier = (session.user as any).id || session.user.email || session.user.name;
+        const sessionIdentifier =
+          (session.user as any).id || session.user.email || session.user.name;
         if (sessionIdentifier) {
           const foundAuthUser = await prisma.user.findFirst({
             where: {
@@ -140,9 +132,9 @@ export default async function BackupDeviceDetailPage({
                 { id: sessionIdentifier },
                 { email: sessionIdentifier },
                 { username: sessionIdentifier },
-                { name: sessionIdentifier }
-              ]
-            }
+                { name: sessionIdentifier },
+              ],
+            },
           });
           if (foundAuthUser) {
             currentUserId = foundAuthUser.id;
@@ -153,9 +145,9 @@ export default async function BackupDeviceDetailPage({
     } catch (e) {}
 
     if (!currentUserId) {
-      const userCookie = 
-        cookieStore.get('userId')?.value || 
-        cookieStore.get('user')?.value || 
+      const userCookie =
+        cookieStore.get('userId')?.value ||
+        cookieStore.get('user')?.value ||
         cookieStore.get('username')?.value ||
         cookieStore.get('session')?.value ||
         cookieStore.get('token')?.value;
@@ -166,9 +158,9 @@ export default async function BackupDeviceDetailPage({
             OR: [
               { id: userCookie },
               { username: userCookie },
-              { name: userCookie }
-            ]
-          }
+              { name: userCookie },
+            ],
+          },
         });
         if (foundUser) {
           currentUserId = foundUser.id;
@@ -179,7 +171,7 @@ export default async function BackupDeviceDetailPage({
 
     const currentDeviceDb = await prisma.backupDevice.findUnique({
       where: { id: deviceId },
-      select: { status: true }
+      select: { status: true },
     });
 
     if (status === 'AVAILABLE' && currentDeviceDb?.status === 'MAINTENANCE') {
@@ -190,23 +182,26 @@ export default async function BackupDeviceDetailPage({
             include: {
               stockLogs: {
                 where: {
-                  type: { not: 'RETURN' }
-                }
-              }
-            }
-          }
-        }
+                  type: { not: 'RETURN' },
+                },
+              },
+            },
+          },
+        },
       });
 
-      const totalLogs = deviceWithLogs?.jobs.reduce((acc, job) => acc + (job.stockLogs?.length || 0), 0) || 0;
+      const totalLogs =
+        deviceWithLogs?.jobs.reduce((acc, job) => acc + (job.stockLogs?.length || 0), 0) || 0;
 
       if (totalLogs === 0) {
-        throw new Error('ไม่สามารถเปลี่ยนสถานะเป็น "ซ่อมเสร็จ / พร้อมใช้" ได้ เนื่องจากยังไม่มีประวัติการเบิกอะไหล่ กรุณาเบิกอะไหล่อย่างน้อย 1 รายการก่อนครับ');
+        throw new Error(
+          'ไม่สามารถเปลี่ยนสถานะเป็น "ซ่อมเสร็จ / พร้อมใช้" ได้ เนื่องจากยังไม่มีประวัติการเบิกอะไหล่ กรุณาเบิกอะไหล่อย่างน้อย 1 รายการก่อนครับ'
+        );
       }
     }
 
     const rawCategory = formData.get('category') as string;
-    
+
     let category = rawCategory || 'อินเวอร์เตอร์';
     if (category === 'INVERTER' || category === 'Inv' || category === 'Inverter') {
       category = 'อินเวอร์เตอร์';
@@ -232,30 +227,32 @@ export default async function BackupDeviceDetailPage({
 
     let deletedStockLogImageIds: string[] = [];
     try {
-      if (deletedStockLogImageIdsStr) deletedStockLogImageIds = JSON.parse(deletedStockLogImageIdsStr);
+      if (deletedStockLogImageIdsStr) {
+        deletedStockLogImageIds = JSON.parse(deletedStockLogImageIdsStr);
+      }
     } catch (e) {}
 
     if (deletedImageIds.includes('nameplate')) {
       await prisma.backupDevice.update({
         where: { id: deviceId },
-        data: { imageUrl: null }
+        data: { imageUrl: null },
       });
     }
 
     if (deletedImageIds.length > 0) {
       await prisma.backupDeviceImage.deleteMany({
         where: {
-          id: { in: deletedImageIds.filter(item => item !== 'nameplate') },
-          backupDeviceId: deviceId
-        }
+          id: { in: deletedImageIds.filter((item) => item !== 'nameplate') },
+          backupDeviceId: deviceId,
+        },
       });
     }
 
     if (deletedStockLogImageIds.length > 0) {
       await prisma.jobImage.deleteMany({
         where: {
-          id: { in: deletedStockLogImageIds }
-        }
+          id: { in: deletedStockLogImageIds },
+        },
       });
     }
 
@@ -293,7 +290,7 @@ export default async function BackupDeviceDetailPage({
               url: filename,
               type: 'CONDITION',
               backupDeviceId: deviceId,
-            }
+            },
           });
         } catch (err) {
           console.error('BackupDeviceImage upload error:', err);
@@ -317,12 +314,12 @@ export default async function BackupDeviceDetailPage({
       userId: currentUserId || null,
       receiverId: currentUserId || null,
       receiverName: currentUserName || 'adminTMDA',
-      ...(newImageUrl ? { imageUrl: newImageUrl } : {})
+      ...(newImageUrl ? { imageUrl: newImageUrl } : {}),
     };
 
     await prisma.backupDevice.update({
       where: { id: deviceId },
-      data: updateData
+      data: updateData,
     });
 
     revalidatePath(`/dashboard/inventory/backups/${deviceId}`);
@@ -344,9 +341,9 @@ export default async function BackupDeviceDetailPage({
           throw new Error('อะไหล่ในคลังไม่เพียงพอ');
         }
 
-        let deviceRecord = await tx.backupDevice.findUnique({
+        const deviceRecord = await tx.backupDevice.findUnique({
           where: { id: deviceId },
-          include: { jobs: true }
+          include: { jobs: true },
         });
 
         let targetJobId = deviceRecord?.jobs?.[0]?.id;
@@ -359,14 +356,14 @@ export default async function BackupDeviceDetailPage({
               phone: deviceRecord?.phone || '-',
               status: 'IN_REPAIR',
               backupDeviceId: deviceId,
-            }
+            },
           });
           targetJobId = newJob.id;
         }
 
         await tx.sparePart.update({
           where: { id: sparePartId },
-          data: { stock: { decrement: quantity } }
+          data: { stock: { decrement: quantity } },
         });
 
         const stockLog = await tx.stockLog.create({
@@ -376,7 +373,7 @@ export default async function BackupDeviceDetailPage({
             quantity,
             type: 'USE_FOR_REPAIR',
             note: note || 'เบิกอะไหล่ซ่อมเครื่องสำรอง',
-          }
+          },
         });
 
         return { targetJobId, stockLogId: stockLog.id };
@@ -398,7 +395,7 @@ export default async function BackupDeviceDetailPage({
                   stockLogId: result.stockLogId,
                   url: filename,
                   type: 'STOCK_LOG',
-                }
+                },
               });
             } catch (err) {
               console.error('JobImage upload error:', err);
@@ -418,11 +415,12 @@ export default async function BackupDeviceDetailPage({
 
   return (
     <div className="py-4 px-3 sm:p-6 max-w-7xl mx-auto space-y-4 sm:space-y-6">
-      <BackupDeviceFormClient 
+      <BackupDeviceFormClient
         device={displayDevice}
         brands={brands}
-        statusLabels={statusLabels}
+        spareParts={spareParts}
         updateAction={updateAction}
+        addStockLogAction={addStockLogAction}
       />
     </div>
   );

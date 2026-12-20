@@ -10,6 +10,14 @@ import DashboardClient from './_components/DashboardClient';
 
 export const dynamic = 'force-dynamic';
 
+interface MonthlyComparisonItem {
+  monthKey: string;
+  labelTh: string;
+  labelEn: string;
+  reported: number;
+  completed: number;
+}
+
 export default async function Page({
   searchParams,
 }: {
@@ -33,20 +41,27 @@ export default async function Page({
     orderBy: { createdAt: 'desc' },
   });
 
-  const jobs = rawJobs.filter((job) => {
+  const isCancelledJob = (job: any) => {
     const status = (job.status || '').toLowerCase();
+    return status.includes('cancelled') || status.includes('ยกเลิก');
+  };
 
-    if (status.includes('cancelled') || status.includes('ยกเลิก')) {
-      return false;
-    }
-
+  const isBackupInternalJob = (job: any) => {
     const customerName = (job.customerName || '').toLowerCase();
-    if (customerName.includes('ซ่อมบำรุงในคลัง') || customerName.includes('เครื่องสำรอง')) {
-      return false;
-    }
+    return (
+      Boolean(job.backupDeviceId) ||
+      customerName.includes('ซ่อมบำรุงในคลัง') ||
+      customerName.includes('เครื่องสำรอง')
+    );
+  };
 
-    return true;
-  });
+  const activeRawJobs = rawJobs.filter((job) => !isCancelledJob(job));
+
+  // ใบงานลูกค้าหลัก (คง logic เดิม)
+  const jobs = activeRawJobs.filter((job) => !isBackupInternalJob(job));
+
+  // ใบงานซ่อมเครื่องสำรองแยกต่างหาก เพื่อนำไปนับ KPI และสถิติโดยไม่ซ้ำกับ jobs
+  const backupRepairJobs = activeRawJobs.filter((job) => isBackupInternalJob(job));
 
   const backupDevices = await prisma.backupDevice.findMany();
   const spareParts = await prisma.sparePart.findMany();
@@ -59,28 +74,10 @@ export default async function Page({
     },
   });
 
-  const totalJobs = jobs.length;
-  const now = new Date();
-  const currentDay = now.getDate();
-  const currentMonth = now.getMonth();
-  const currentYear = now.getFullYear();
-
-  let pendingDiagnoseCount = 0;
-  let waitingApprovalCount = 0;
-  let inRepairCount = 0;
-  let waitingDeyeSendCount = 0;
-  let sentToDeyeCurrentCount = 0;
-  let completedByDeyeCount = 0;
-  let returnedCustomerCount = 0;
-  let completedAllCount = 0;
-  let thisMonthCompletedCount = 0;
-  let todayCompletedCount = 0;
-
-  jobs.forEach((job) => {
-    const status = (job.status || '').trim();
+  const isReturnedOrClosedStatus = (rawStatus?: string | null) => {
+    const status = (rawStatus || '').trim();
     const upperStatus = status.toUpperCase();
-
-    if (
+    return (
       upperStatus === 'RETURN_BACKUP_AND_DELIVER' ||
       upperStatus === 'RETURNED_SHIPPED' ||
       upperStatus === 'RETURNED_CUSTOMER_PICKUP' ||
@@ -104,7 +101,45 @@ export default async function Page({
       upperStatus.includes('DELIVERED') ||
       upperStatus.includes('CLOSED') ||
       upperStatus.includes('SUCCESS')
-    ) {
+    );
+  };
+
+  const isCompletedRepairStatus = (rawStatus?: string | null) => {
+    const status = (rawStatus || '').trim();
+    const upperStatus = status.toUpperCase();
+    return (
+      upperStatus === 'COMPLETED' ||
+      upperStatus === 'COMPLETE' ||
+      upperStatus === 'COMPLETED_BY_DEYE' ||
+      status.includes('ซ่อมเสร็จ')
+    );
+  };
+
+  const isJobCompletedForKpi = (job: any) =>
+    isCompletedRepairStatus(job.status) || isReturnedOrClosedStatus(job.status);
+
+  const totalJobs = jobs.length;
+  const now = new Date();
+  const currentDay = now.getDate();
+  const currentMonth = now.getMonth();
+  const currentYear = now.getFullYear();
+
+  let pendingDiagnoseCount = 0;
+  let waitingApprovalCount = 0;
+  let inRepairCount = 0;
+  let waitingDeyeSendCount = 0;
+  let sentToDeyeCurrentCount = 0;
+  let completedByDeyeCount = 0;
+  let returnedCustomerCount = 0;
+  let completedAllCount = 0;
+  let thisMonthCompletedCount = 0;
+  let todayCompletedCount = 0;
+
+  jobs.forEach((job) => {
+    const status = (job.status || '').trim();
+    const upperStatus = status.toUpperCase();
+
+    if (isReturnedOrClosedStatus(status)) {
       returnedCustomerCount += 1;
     } else if (
       upperStatus === 'COMPLETED_BY_DEYE' ||
@@ -154,40 +189,18 @@ export default async function Page({
     }
   });
 
-  const completedJobsList = jobs.filter((job) => {
-    const status = (job.status || '').trim();
-    const upperStatus = status.toUpperCase();
-    const isReturned =
-      upperStatus === 'RETURN_BACKUP_AND_DELIVER' ||
-      upperStatus === 'RETURNED_SHIPPED' ||
-      upperStatus === 'RETURNED_CUSTOMER_PICKUP' ||
-      upperStatus === 'RETURNED' ||
-      upperStatus === 'DELIVERED' ||
-      upperStatus === 'CLOSED' ||
-      upperStatus === 'PICKUP' ||
-      upperStatus === 'DONE' ||
-      upperStatus === 'FINISHED' ||
-      upperStatus === 'CLAIM_NEW_MACHINE' ||
-      upperStatus === 'SWAPPED_PERMANENT' ||
-      upperStatus === 'FINAL_SWAPPED_PERMANENT' ||
-      status.includes('คืนเครื่องสำรอง') ||
-      status.includes('ส่งมอบ') ||
-      status.includes('คืน') ||
-      status.includes('ปิดงาน') ||
-      status.includes('เคลมเครื่องใหม่') ||
-      status.includes('สลับเปลี่ยนเครื่องสำรองให้ถาวร') ||
-      upperStatus.includes('RETURNED') ||
-      upperStatus.includes('PICKUP') ||
-      upperStatus.includes('DELIVERED') ||
-      upperStatus.includes('CLOSED') ||
-      upperStatus.includes('SUCCESS');
-    const isCompleted =
-      upperStatus === 'COMPLETED' || upperStatus === 'COMPLETE' || status.includes('ซ่อมเสร็จ');
-    return isCompleted || isReturned;
-  });
+  // นับงานซ่อมเครื่องสำรองเข้า KPI เฉพาะส่วนที่เสร็จสิ้น/ซ่อมเสร็จแล้ว (อิงจากใบงานซ่อมเครื่องสำรองและเครื่องที่ซ่อมเสร็จ)
+  const completedBackupJobsList = backupRepairJobs.filter((job) => isJobCompletedForKpi(job));
+  const completedJobsList = [
+    ...jobs.filter((job) => isJobCompletedForKpi(job)),
+    ...completedBackupJobsList,
+  ];
+
+  // บวกเพิ่มยอดซ่อมเสร็จของเครื่องสำรองเข้า completedAllCount เพื่อสะท้อนใน KPI รวม
+  completedAllCount += completedBackupJobsList.length;
 
   thisMonthCompletedCount = completedJobsList.filter((job) => {
-    const jobDate = new Date(job.closedAt || job.createdAt);
+    const jobDate = new Date(job.closedAt || job.updatedAt || job.createdAt);
     return (
       !isNaN(jobDate.getTime()) &&
       jobDate.getMonth() === currentMonth &&
@@ -196,7 +209,7 @@ export default async function Page({
   }).length;
 
   todayCompletedCount = completedJobsList.filter((job) => {
-    const jobDate = new Date(job.closedAt || job.createdAt);
+    const jobDate = new Date(job.closedAt || job.updatedAt || job.createdAt);
     return (
       !isNaN(jobDate.getTime()) &&
       jobDate.getDate() === currentDay &&
@@ -205,8 +218,8 @@ export default async function Page({
     );
   }).length;
 
-  const monthlyStats: { [key: string]: number } = {};
-  const monthNames = [
+  // สถิติรายเดือน (6 เดือนย้อนหลัง): ทั้งแจ้งซ่อม (reported) และซ่อมเสร็จ (completed)
+  const monthNamesTh = [
     'ม.ค.',
     'ก.พ.',
     'มี.ค.',
@@ -220,22 +233,73 @@ export default async function Page({
     'พ.ย.',
     'ธ.ค.',
   ];
+  const monthNamesEn = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+
+  const monthlyStats: { [key: string]: number } = {};
+  const monthlyComparisonMap = new Map<string, MonthlyComparisonItem>();
+
   for (let i = 5; i >= 0; i--) {
     const d = new Date(currentYear, currentMonth - i, 1);
-    const mKey = `${monthNames[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
+    const shortYear = String(d.getFullYear()).slice(-2);
+    const mKey = `${monthNamesTh[d.getMonth()]} ${shortYear}`;
     monthlyStats[mKey] = 0;
+    monthlyComparisonMap.set(mKey, {
+      monthKey: mKey,
+      labelTh: `${monthNamesTh[d.getMonth()]} ${shortYear}`,
+      labelEn: `${monthNamesEn[d.getMonth()]} ${shortYear}`,
+      reported: 0,
+      completed: 0,
+    });
   }
 
-  jobs.forEach((job) => {
+  // นับยอด "แจ้งซ่อม" จากใบงานลูกค้า + ใบงานซ่อมเครื่องสำรอง
+  const allRepairJobsForStats = [...jobs, ...backupRepairJobs];
+  allRepairJobsForStats.forEach((job) => {
     const jobDate = new Date(job.createdAt);
     if (!isNaN(jobDate.getTime())) {
-      const mKey = `${monthNames[jobDate.getMonth()]} ${String(jobDate.getFullYear()).slice(-2)}`;
+      const shortYear = String(jobDate.getFullYear()).slice(-2);
+      const mKey = `${monthNamesTh[jobDate.getMonth()]} ${shortYear}`;
       if (monthlyStats[mKey] !== undefined) {
         monthlyStats[mKey] += 1;
       }
+      const bucket = monthlyComparisonMap.get(mKey);
+      if (bucket) {
+        bucket.reported += 1;
+      }
     }
   });
-  const maxMonthlyCount = Math.max(...Object.values(monthlyStats), 1);
+
+  // นับยอด "ซ่อมเสร็จ" ตามเดือนที่เสร็จ/ปิดงาน (รวมงานซ่อมเครื่องสำรอง)
+  completedJobsList.forEach((job) => {
+    const doneDate = new Date(job.closedAt || job.updatedAt || job.createdAt);
+    if (!isNaN(doneDate.getTime())) {
+      const shortYear = String(doneDate.getFullYear()).slice(-2);
+      const mKey = `${monthNamesTh[doneDate.getMonth()]} ${shortYear}`;
+      const bucket = monthlyComparisonMap.get(mKey);
+      if (bucket) {
+        bucket.completed += 1;
+      }
+    }
+  });
+
+  const monthlyComparisonStats = Array.from(monthlyComparisonMap.values());
+  const maxMonthlyCount = Math.max(
+    ...monthlyComparisonStats.flatMap((item) => [item.reported, item.completed]),
+    1
+  );
 
   let backupAvailable = 0;
   let backupBorrowed = 0;
@@ -300,31 +364,7 @@ export default async function Page({
       modelStats[modelName] = { completed: 0, pending: 0, total: 0 };
     }
     modelStats[modelName].total += 1;
-    const status = (job.status || '').trim();
-    const upperStatus = status.toUpperCase();
-    const isCompleted =
-      upperStatus === 'RETURN_BACKUP_AND_DELIVER' ||
-      upperStatus === 'RETURNED_SHIPPED' ||
-      upperStatus === 'RETURNED_CUSTOMER_PICKUP' ||
-      upperStatus === 'RETURNED' ||
-      upperStatus === 'DELIVERED' ||
-      upperStatus === 'CLOSED' ||
-      upperStatus === 'PICKUP' ||
-      upperStatus === 'DONE' ||
-      upperStatus === 'FINISHED' ||
-      upperStatus === 'CLAIM_NEW_MACHINE' ||
-      upperStatus === 'SWAPPED_PERMANENT' ||
-      upperStatus === 'FINAL_SWAPPED_PERMANENT' ||
-      status.includes('คืนเครื่องสำรอง') ||
-      status.includes('ส่งมอบ') ||
-      status.includes('คืน') ||
-      status.includes('ปิดงาน') ||
-      status.includes('เคลมเครื่องใหม่') ||
-      status.includes('สลับเปลี่ยนเครื่องสำรองให้ถาวร') ||
-      upperStatus.includes('COMPLETE') ||
-      upperStatus.includes('SUCCESS') ||
-      upperStatus.includes('RETURNED') ||
-      job.closedAt != null;
+    const isCompleted = isJobCompletedForKpi(job) || job.closedAt != null;
     if (isCompleted) {
       modelStats[modelName].completed += 1;
     } else {
@@ -475,7 +515,7 @@ export default async function Page({
     }
   });
 
-  jobs.forEach((job: any) => {
+  allRepairJobsForStats.forEach((job: any) => {
     const jobDate = new Date(job.createdAt);
     if (period !== 'all' && jobDate < cutoffDate) return;
 
@@ -523,17 +563,7 @@ export default async function Page({
       stats.importantActions += 1;
     }
 
-    const isCompletedJob =
-      upperStatus === 'COMPLETED' ||
-      upperStatus === 'COMPLETE' ||
-      upperStatus === 'RETURNED' ||
-      upperStatus === 'DELIVERED' ||
-      upperStatus === 'CLOSED' ||
-      upperStatus === 'SUCCESS' ||
-      job.closedAt != null ||
-      status.includes('ซ่อมเสร็จ') ||
-      status.includes('ปิดงาน') ||
-      status.includes('ส่งมอบ');
+    const isCompletedJob = isJobCompletedForKpi(job) || job.closedAt != null;
     if (isCompletedJob) {
       stats.completedJobs += 1;
     }
@@ -574,8 +604,10 @@ export default async function Page({
       modelStats={modelStats}
       categoryStats={categoryStats}
       monthlyStats={monthlyStats}
+      monthlyComparisonStats={monthlyComparisonStats}
       maxMonthlyCount={maxMonthlyCount}
       backupTotalCount={backupDevices.length}
+      backupRepairJobCount={backupRepairJobs.length}
       backupAvailable={backupAvailable}
       backupBorrowed={backupBorrowed}
       backupInRepair={backupInRepair}

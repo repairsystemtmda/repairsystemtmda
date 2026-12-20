@@ -133,11 +133,6 @@ function JobsContent() {
   const [newUnitSn, setNewUnitSn] = useState('');
   const [modalError, setModalError] = useState<string | null>(null);
 
-  // ป็อปอัป "สถานะ 11 — จัดส่งขนส่งพร้อมเลขพัสดุ" สำหรับเส้นทางมาตรฐาน
-  const [shippingJob, setShippingJob] = useState<Job | null>(null);
-  const [trackingInput, setTrackingInput] = useState('');
-  const [shippingError, setShippingError] = useState<string | null>(null);
-
   const [searchQuery, setSearchQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState(statusParam || 'ALL');
@@ -317,32 +312,12 @@ function JobsContent() {
     );
   };
 
-  const openStandardCloseStatus11 = (job: Job) => {
-    setShippingError(null);
-    setTrackingInput(job.trackingNumber || '');
-    setShippingJob(job);
-  };
-
-  const handleConfirmStandardCloseStatus11 = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!shippingJob) return;
-    if (!trackingInput.trim()) {
-      setShippingError(
-        t('กรุณากรอกเลขพัสดุสำหรับจัดส่งขนส่ง', 'Please enter a shipping tracking number')
-      );
-      return;
-    }
-
-    const targetJob = shippingJob;
-    const trimmedTracking = trackingInput.trim();
+  const handleStandardCloseStatus11 = async (job: Job) => {
     const nowIso = new Date().toISOString();
-
-    setShippingJob(null);
-
     await patchJobInStateAndApi(
-      targetJob.id,
-      { status: '11', trackingNumber: trimmedTracking, closedAt: nowIso },
-      { status: '11', trackingNumber: trimmedTracking, closedAt: nowIso }
+      job.id,
+      { status: '11', closedAt: nowIso },
+      { status: '11', closedAt: nowIso }
     );
   };
 
@@ -429,7 +404,6 @@ function JobsContent() {
   };
 
   const handleConfirmExport = () => {
-    setIsExporting(true);
     const now = new Date();
     let startDate = '';
     const endDate = now.toISOString().split('T')[0];
@@ -457,7 +431,15 @@ function JobsContent() {
             'Please select both start and end dates'
           )
         );
-        setIsExporting(false);
+        return;
+      }
+      if (startDate > customEndDate) {
+        alert(
+          t(
+            'วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด',
+            'Start date must not be after end date'
+          )
+        );
         return;
       }
     }
@@ -468,6 +450,8 @@ function JobsContent() {
         : datePreset === 'custom'
           ? customEndDate
           : endDate;
+
+    setIsExporting(true);
 
     const exportUrl =
       exportBrand === 'deye'
@@ -760,7 +744,7 @@ function JobsContent() {
         <button
           type="button"
           disabled={isUpdatingThis}
-          onClick={() => openStandardCloseStatus11(job)}
+          onClick={() => handleStandardCloseStatus11(job)}
           className="w-full py-2 px-3 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-xs transition cursor-pointer flex items-center justify-center gap-1.5"
         >
           {isUpdatingThis ? (
@@ -768,7 +752,7 @@ function JobsContent() {
           ) : (
             <Truck className="w-3.5 h-3.5 text-white shrink-0" />
           )}
-          <span>{t('สถานะ 11 (จัดส่งขนส่งพร้อมเลขพัสดุ)', 'Status 11 (Ship with Tracking)')}</span>
+          <span>{t('สถานะ 11 (จัดส่งขนส่ง)', 'Status 11 (Shipped)')}</span>
         </button>
       </div>
     );
@@ -1603,67 +1587,6 @@ function JobsContent() {
         </div>
       )}
 
-      {/* ป็อปอัป "สถานะ 11 — จัดส่งขนส่งพร้อมเลขพัสดุ" */}
-      {shippingJob && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 text-gray-900">
-          <form
-            onSubmit={handleConfirmStandardCloseStatus11}
-            className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-2xl border border-gray-100"
-          >
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <h4 className="text-base sm:text-lg font-bold text-gray-900">
-                {t(
-                  'สถานะ 11 — จัดส่งขนส่งพร้อมเลขพัสดุ',
-                  'Status 11 — Ship with Tracking Number'
-                )}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setShippingJob(null)}
-                className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {shippingError && (
-              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-semibold">
-                {shippingError}
-              </div>
-            )}
-
-            <div className="space-y-1.5">
-              <label className="block text-xs sm:text-sm font-bold text-gray-700">
-                {t('เลขพัสดุ (Tracking Number) *', 'Tracking Number *')}
-              </label>
-              <input
-                type="text"
-                value={trackingInput}
-                onChange={(e) => setTrackingInput(e.target.value)}
-                placeholder={t('กรอกเลขพัสดุ...', 'Enter tracking number...')}
-                className="w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-gray-900 focus:border-blue-500 outline-none"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
-              <button
-                type="button"
-                onClick={() => setShippingJob(null)}
-                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs sm:text-sm cursor-pointer"
-              >
-                {t('ยกเลิก', 'Cancel')}
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs sm:text-sm shadow-sm cursor-pointer"
-              >
-                {t('ยืนยันจัดส่ง (สถานะ 11)', 'Confirm Shipment (Status 11)')}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {isExportModalOpen && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl relative">
@@ -1690,7 +1613,7 @@ function JobsContent() {
                   </h3>
                   <button
                     onClick={() => setIsExportModalOpen(false)}
-                    className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg"
+                    className="p-1.5 text-gray-400 hover:text-gray-600 rounded-lg cursor-pointer"
                   >
                     <X className="w-5 h-5" />
                   </button>
@@ -1704,7 +1627,7 @@ function JobsContent() {
                     <button
                       type="button"
                       onClick={() => setDatePreset('7days')}
-                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         datePreset === '7days'
                           ? 'bg-blue-50 border-blue-500 text-blue-600'
                           : 'border-gray-200 text-gray-700'
@@ -1715,7 +1638,7 @@ function JobsContent() {
                     <button
                       type="button"
                       onClick={() => setDatePreset('15days')}
-                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         datePreset === '15days'
                           ? 'bg-blue-50 border-blue-500 text-blue-600'
                           : 'border-gray-200 text-gray-700'
@@ -1726,7 +1649,7 @@ function JobsContent() {
                     <button
                       type="button"
                       onClick={() => setDatePreset('thisMonth')}
-                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         datePreset === 'thisMonth'
                           ? 'bg-blue-50 border-blue-500 text-blue-600'
                           : 'border-gray-200 text-gray-700'
@@ -1737,7 +1660,7 @@ function JobsContent() {
                     <button
                       type="button"
                       onClick={() => setDatePreset('lastMonth')}
-                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition ${
+                      className={`py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
                         datePreset === 'lastMonth'
                           ? 'bg-blue-50 border-blue-500 text-blue-600'
                           : 'border-gray-200 text-gray-700'
@@ -1745,21 +1668,64 @@ function JobsContent() {
                     >
                       {t('เดือนที่แล้ว', 'Last Month')}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDatePreset('custom');
+                        const todayStr = new Date().toISOString().split('T')[0];
+                        if (!customStartDate) setCustomStartDate(todayStr);
+                        if (!customEndDate) setCustomEndDate(todayStr);
+                      }}
+                      className={`col-span-2 py-2 px-3 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        datePreset === 'custom'
+                          ? 'bg-blue-50 border-blue-500 text-blue-600'
+                          : 'border-gray-200 text-gray-700'
+                      }`}
+                    >
+                      {t('กำหนดช่วงวันเอง', 'Custom Date Range')}
+                    </button>
                   </div>
+
+                  {datePreset === 'custom' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold text-gray-600 block">
+                          {t('ตั้งแต่วันที่', 'Start Date')}
+                        </label>
+                        <input
+                          type="date"
+                          value={customStartDate}
+                          onChange={(e) => setCustomStartDate(e.target.value)}
+                          className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold text-gray-600 block">
+                          {t('ถึงวันที่', 'End Date')}
+                        </label>
+                        <input
+                          type="date"
+                          value={customEndDate}
+                          onChange={(e) => setCustomEndDate(e.target.value)}
+                          className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-900 outline-none focus:border-blue-500"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex justify-end gap-2 pt-4 border-t border-gray-100">
                   <button
                     type="button"
                     onClick={() => setIsExportModalOpen(false)}
-                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs"
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs cursor-pointer"
                   >
                     {t('ยกเลิก', 'Cancel')}
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmExport}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm"
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-sm cursor-pointer"
                   >
                     {t('ดาวน์โหลดรายงาน Excel', 'Download Excel Report')}
                   </button>

@@ -4,6 +4,7 @@ import { useState, useTransition, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { X, AlertTriangle, Plus, Trash2, Search, Upload, ImageIcon, Loader2 } from 'lucide-react';
 import { useSession } from 'next-auth/react';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface SparePart {
   id: string;
@@ -40,6 +41,7 @@ export default function WithdrawForm({
   spareParts,
   submitAction,
 }: WithdrawFormProps) {
+  const { t } = useLanguage();
   const { data: session } = useSession();
   const [isMounted, setIsMounted] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -49,7 +51,14 @@ export default function WithdrawForm({
 
   // รองรับหลายรายการเบิก
   const [withdrawItems, setWithdrawItems] = useState<WithdrawItem[]>([
-    { sparePartId: '', quantity: 1, image1File: null, image1Preview: null, image2File: null, image2Preview: null }
+    {
+      sparePartId: '',
+      quantity: 1,
+      image1File: null,
+      image1Preview: null,
+      image2File: null,
+      image2Preview: null,
+    },
   ]);
 
   const [activeItemIndex, setActiveItemIndex] = useState<number | null>(null);
@@ -80,7 +89,14 @@ export default function WithdrawForm({
   const handleAddItemRow = () => {
     setWithdrawItems([
       ...withdrawItems,
-      { sparePartId: '', quantity: 1, image1File: null, image1Preview: null, image2File: null, image2Preview: null }
+      {
+        sparePartId: '',
+        quantity: 1,
+        image1File: null,
+        image1Preview: null,
+        image2File: null,
+        image2Preview: null,
+      },
     ]);
   };
 
@@ -146,7 +162,11 @@ export default function WithdrawForm({
     });
   };
 
-  const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>, itemIndex: number, type: 'image1' | 'image2') => {
+  const handleImageChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    itemIndex: number,
+    type: 'image1' | 'image2'
+  ) => {
     const file = e.target.files?.[0];
     if (file) {
       const img = new Image();
@@ -154,10 +174,16 @@ export default function WithdrawForm({
       img.onload = async () => {
         URL.revokeObjectURL(objectUrl);
         if (img.width <= img.height) {
-          const targetName = type === 'image1' ? 'รูปที่ 1 (เต็มบอร์ด)' : 'รูปที่ 2 (QR Code / S/N)';
-          const msg = `${targetName} ของรายการที่ ${itemIndex + 1} เป็น "แนวตั้งหรือจัตุรัส" กรุณาหมุนโทรศัพท์และถ่ายภาพใน "แนวนอน" เท่านั้นครับ`;
+          const targetName =
+            type === 'image1'
+              ? t('รูปที่ 1 (เต็มบอร์ด)', 'Photo 1 (Full Board)')
+              : t('รูปที่ 2 (QR Code / S/N)', 'Photo 2 (QR Code / S/N)');
+          const msg = t(
+            `${targetName} ของรายการที่ ${itemIndex + 1} เป็น "แนวตั้งหรือจัตุรัส" กรุณาหมุนโทรศัพท์และถ่ายภาพใน "แนวนอน" เท่านั้นครับ`,
+            `${targetName} for item ${itemIndex + 1} is portrait or square. Please rotate your phone and take a landscape photo only.`
+          );
           setWarningModalMsg(msg);
-          
+
           const newItems = [...withdrawItems];
           if (type === 'image1') {
             newItems[itemIndex].image1File = null;
@@ -183,7 +209,12 @@ export default function WithdrawForm({
             setWithdrawItems(newItems);
           } catch (err) {
             console.error('Error compressing image:', err);
-            setErrorMsg('เกิดข้อผิดพลาดในการประมวลผลรูปภาพ กรุณาลองใหม่อีกครั้ง');
+            setErrorMsg(
+              t(
+                'เกิดข้อผิดพลาดในการประมวลผลรูปภาพ กรุณาลองใหม่อีกครั้ง',
+                'Failed to process image. Please try again.'
+              )
+            );
           }
         }
       };
@@ -193,15 +224,25 @@ export default function WithdrawForm({
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    
+
     for (let i = 0; i < withdrawItems.length; i++) {
       const item = withdrawItems[i];
       if (!item.sparePartId) {
-        setErrorMsg(`กรุณาเลือกรายการอะไหล่ในรายการที่ ${i + 1}`);
+        setErrorMsg(
+          t(
+            `กรุณาเลือกรายการอะไหล่ในรายการที่ ${i + 1}`,
+            `Please select a spare part for item ${i + 1}.`
+          )
+        );
         return;
       }
       if (!item.image1File || !item.image2File) {
-        setErrorMsg(`กรุณาแนบรูปถ่ายแนวนอนทั้ง 2 รูปในรายการที่ ${i + 1}`);
+        setErrorMsg(
+          t(
+            `กรุณาแนบรูปถ่ายแนวนอนทั้ง 2 รูปในรายการที่ ${i + 1}`,
+            `Please attach both landscape photos for item ${i + 1}.`
+          )
+        );
         return;
       }
     }
@@ -225,7 +266,8 @@ export default function WithdrawForm({
     formData.set('note', note);
 
     if (session?.user) {
-      const userIdentifier = (session.user as any).id || session.user.email || session.user.name || '';
+      const userIdentifier =
+        (session.user as any).id || session.user.email || session.user.name || '';
       formData.set('userIdentifier', userIdentifier);
     }
 
@@ -233,18 +275,21 @@ export default function WithdrawForm({
       try {
         await submitAction(formData);
       } catch (err: any) {
-        setErrorMsg(err.message || 'เกิดข้อผิดพลาด');
+        setErrorMsg(err.message || t('เกิดข้อผิดพลาด', 'An error occurred'));
       }
     });
   };
 
   if (!isMounted) {
-    return <div className="max-w-3xl mx-auto py-6 px-4 text-center text-gray-500 text-sm">กำลังโหลดฟอร์ม...</div>;
+    return (
+      <div className="max-w-3xl mx-auto py-6 px-4 text-center text-gray-500 text-sm">
+        {t('กำลังโหลดฟอร์ม...', 'Loading form...')}
+      </div>
+    );
   }
 
   return (
     <div className="max-w-3xl mx-auto py-6 px-4 pb-24">
-      
       {warningModalMsg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="bg-white w-full max-w-sm rounded-3xl shadow-2xl border border-gray-100 p-6 text-center space-y-4">
@@ -252,7 +297,9 @@ export default function WithdrawForm({
               <AlertTriangle className="w-8 h-8" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-lg font-bold text-gray-900">ตรวจพบรูปแนวตั้ง!</h3>
+              <h3 className="text-lg font-bold text-gray-900">
+                {t('ตรวจพบรูปแนวตั้ง!', 'Portrait Photo Detected!')}
+              </h3>
               <p className="text-sm text-gray-600 leading-relaxed">{warningModalMsg}</p>
             </div>
             <button
@@ -260,7 +307,7 @@ export default function WithdrawForm({
               onClick={() => setWarningModalMsg(null)}
               className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-2xl shadow-md transition cursor-pointer"
             >
-              รับทราบ / ถ่ายใหม่
+              {t('รับทราบ / ถ่ายใหม่', 'OK / Retake')}
             </button>
           </div>
         </div>
@@ -273,16 +320,27 @@ export default function WithdrawForm({
             className="w-10 h-10 rounded-2xl bg-white shadow-sm border border-gray-100 flex items-center justify-center text-gray-700 hover:bg-gray-50 transition shrink-0"
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M10 19l-7-7m0 0l7-7m-7 7h18"
+              />
             </svg>
           </Link>
           <h1 className="text-base sm:text-xl font-bold text-gray-900 leading-snug">
-            เบิกอะไหล่และแนบหลักฐานสำหรับซ่อมเครื่องสำรอง
+            {t(
+              'เบิกอะไหล่และแนบหลักฐานสำหรับซ่อมเครื่องสำรอง',
+              'Withdraw Parts & Attach Proof for Backup Repair'
+            )}
           </h1>
         </div>
         <p className="text-xs sm:text-sm text-gray-700 pl-13 font-medium">
-          รุ่นเครื่องสำรอง: <span className="font-bold text-gray-900">{deviceModel || '-'}</span>
-          {deviceSerial ? <span className="text-gray-800"> (S/N: {deviceSerial})</span> : null}
+          {t('รุ่นเครื่องสำรอง:', 'Backup Model:')}{' '}
+          <span className="font-bold text-gray-900">{deviceModel || '-'}</span>
+          {deviceSerial ? (
+            <span className="text-gray-800"> (S/N: {deviceSerial})</span>
+          ) : null}
         </p>
       </div>
 
@@ -292,41 +350,49 @@ export default function WithdrawForm({
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="bg-white rounded-3xl shadow-sm border border-gray-200 p-4 sm:p-6 space-y-6">
-        
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white rounded-3xl shadow-sm border border-gray-200 p-4 sm:p-6 space-y-6"
+      >
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <label className="block text-xs sm:text-sm font-bold text-gray-900">
-              รายการบอร์ด/อะไหล่ที่ต้องการตัดเบิก *
+              {t('รายการบอร์ด/อะไหล่ที่ต้องการตัดเบิก *', 'Boards / Spare Parts to Withdraw *')}
             </label>
-            <span className="text-xs text-gray-500 font-semibold">สามารถเพิ่มได้หลายรายการ</span>
+            <span className="text-xs text-gray-500 font-semibold">
+              {t('สามารถเพิ่มได้หลายรายการ', 'Multiple items supported')}
+            </span>
           </div>
 
           {withdrawItems.map((item, index) => {
             const currentPart = spareParts.find((p) => p.id === item.sparePartId);
+            const partCode = currentPart?.code || currentPart?.boardModelCode || currentPart?.model || '-';
+            const partStock = currentPart?.stock ?? 0;
 
             return (
-              <div key={index} className="bg-gray-50/90 p-4 rounded-2xl border-2 border-gray-200 space-y-4 shadow-xs">
-                
+              <div
+                key={index}
+                className="bg-gray-50/90 p-4 rounded-2xl border-2 border-gray-200 space-y-4 shadow-xs"
+              >
                 <div className="flex items-center justify-between border-b pb-2">
                   <span className="text-xs font-black text-gray-700 bg-gray-200 px-2.5 py-1 rounded-lg">
-                    รายการที่ {index + 1}
+                    {t(`รายการที่ ${index + 1}`, `Item ${index + 1}`)}
                   </span>
                   {withdrawItems.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleRemoveItemRow(index)}
                       className="p-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl border border-red-200 transition flex items-center gap-1 cursor-pointer"
-                      title="ลบรายการนี้"
+                      title={t('ลบรายการนี้', 'Remove item')}
                     >
                       <Trash2 className="w-4 h-4 font-bold" />
-                      <span className="text-xs font-bold">ลบรายการนี้</span>
+                      <span className="text-xs font-bold">{t('ลบรายการนี้', 'Remove')}</span>
                     </button>
                   )}
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-                  <div 
+                  <div
                     onClick={() => {
                       setActiveItemIndex(index);
                       setErrorMsg(null);
@@ -334,20 +400,36 @@ export default function WithdrawForm({
                     }}
                     className="flex-1 px-4 py-3 bg-white border border-gray-200 rounded-xl text-sm font-medium text-gray-900 cursor-pointer flex items-center justify-between hover:border-amber-400 transition"
                   >
-                    <span className={`truncate mr-2 ${currentPart ? 'text-gray-900 font-semibold' : 'text-gray-400'}`}>
-                      {currentPart ? `[${currentPart.code || currentPart.boardModelCode || currentPart.model || '-'}] ${currentPart.name} (คงเหลือ: ${currentPart.stock ?? 0} ชิ้น)` : `-- คลิกเลือกอะไหล่ รายการที่ ${index + 1} --`}
+                    <span
+                      className={`truncate mr-2 ${
+                        currentPart ? 'text-gray-900 font-semibold' : 'text-gray-400'
+                      }`}
+                    >
+                      {currentPart
+                        ? t(
+                            `[${partCode}] ${currentPart.name} (คงเหลือ: ${partStock} ชิ้น)`,
+                            `[${partCode}] ${currentPart.name} (Stock: ${partStock} pcs)`
+                          )
+                        : t(
+                            `-- คลิกเลือกอะไหล่ รายการที่ ${index + 1} --`,
+                            `-- Select spare part for Item ${index + 1} --`
+                          )}
                     </span>
                     <Search className="w-4 h-4 text-gray-400 shrink-0" />
                   </div>
 
                   <div className="w-full sm:w-32 flex items-center gap-1.5">
-                    <span className="text-xs text-gray-500 font-bold sm:hidden">จำนวน:</span>
+                    <span className="text-xs text-gray-500 font-bold sm:hidden">
+                      {t('จำนวน:', 'Qty:')}
+                    </span>
                     <input
                       type="number"
                       value={item.quantity}
                       min={1}
                       max={currentPart?.stock}
-                      onChange={(e) => handleItemQuantityChange(index, parseInt(e.target.value) || 1)}
+                      onChange={(e) =>
+                        handleItemQuantityChange(index, parseInt(e.target.value) || 1)
+                      }
                       className="w-full px-3 py-3 bg-white border border-gray-200 rounded-xl text-sm font-black text-gray-900 text-center outline-none focus:border-amber-500 shadow-xs"
                     />
                   </div>
@@ -355,16 +437,31 @@ export default function WithdrawForm({
 
                 <div className="space-y-2 pt-2 border-t border-gray-200">
                   <label className="block text-xs font-bold text-gray-800 flex items-center gap-1.5">
-                    <ImageIcon className="w-4 h-4 text-blue-600 shrink-0" /> 
-                    รูปถ่ายหลักฐานประจำรายการที่ {index + 1} <span className="text-red-500">(บังคับอัปโหลดทั้ง 2 ไฟล์ แนวนอน)</span>
+                    <ImageIcon className="w-4 h-4 text-blue-600 shrink-0" />
+                    {t(
+                      `รูปถ่ายหลักฐานประจำรายการที่ ${index + 1}`,
+                      `Proof Photos for Item ${index + 1}`
+                    )}{' '}
+                    <span className="text-red-500">
+                      {t('(บังคับอัปโหลดทั้ง 2 ไฟล์ แนวนอน)', '(Both landscape photos required)')}
+                    </span>
                   </label>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    
-                    <div className={`relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl transition overflow-hidden min-h-[150px] bg-white ${item.image1Preview ? 'border-amber-500 p-1' : 'border-gray-300 hover:border-amber-500 p-3'}`}>
+                    <div
+                      className={`relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl transition overflow-hidden min-h-[150px] bg-white ${
+                        item.image1Preview
+                          ? 'border-amber-500 p-1'
+                          : 'border-gray-300 hover:border-amber-500 p-3'
+                      }`}
+                    >
                       {item.image1Preview ? (
                         <div className="relative w-full h-36 flex items-center justify-center">
-                          <img src={item.image1Preview} alt="Preview 1" className="w-full h-full object-cover rounded-lg" />
+                          <img
+                            src={item.image1Preview}
+                            alt="Preview 1"
+                            className="w-full h-full object-cover rounded-lg"
+                          />
                           <button
                             type="button"
                             onClick={() => {
@@ -374,7 +471,7 @@ export default function WithdrawForm({
                               setWithdrawItems(newItems);
                             }}
                             className="absolute top-1.5 right-1.5 p-1 bg-red-600 hover:bg-red-700 text-white rounded-full transition shadow-md z-10 cursor-pointer"
-                            title="ลบรูปภาพ"
+                            title={t('ลบรูปภาพ', 'Remove photo')}
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -382,17 +479,36 @@ export default function WithdrawForm({
                       ) : (
                         <label className="cursor-pointer w-full h-full flex flex-col items-center justify-center text-center p-2">
                           <Upload className="w-5 h-5 text-blue-600 mb-1" />
-                          <span className="text-[11px] font-bold text-gray-800">รูปที่ 1: ถ่ายเต็มบอร์ด *</span>
-                          <span className="text-[10px] text-red-600 font-bold">(ถ่ายแนวนอนเท่านั้น)</span>
-                          <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageChange(e, index, 'image1')} />
+                          <span className="text-[11px] font-bold text-gray-800">
+                            {t('รูปที่ 1: ถ่ายเต็มบอร์ด *', 'Photo 1: Full Board *')}
+                          </span>
+                          <span className="text-[10px] text-red-600 font-bold">
+                            {t('(ถ่ายแนวนอนเท่านั้น)', '(Landscape only)')}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleImageChange(e, index, 'image1')}
+                          />
                         </label>
                       )}
                     </div>
 
-                    <div className={`relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl transition overflow-hidden min-h-[150px] bg-white ${item.image2Preview ? 'border-amber-500 p-1' : 'border-gray-300 hover:border-amber-500 p-3'}`}>
+                    <div
+                      className={`relative flex flex-col items-center justify-center border-2 border-dashed rounded-xl transition overflow-hidden min-h-[150px] bg-white ${
+                        item.image2Preview
+                          ? 'border-amber-500 p-1'
+                          : 'border-gray-300 hover:border-amber-500 p-3'
+                      }`}
+                    >
                       {item.image2Preview ? (
                         <div className="relative w-full h-36 flex items-center justify-center">
-                          <img src={item.image2Preview} alt="Preview 2" className="w-full h-full object-cover rounded-lg" />
+                          <img
+                            src={item.image2Preview}
+                            alt="Preview 2"
+                            className="w-full h-full object-cover rounded-lg"
+                          />
                           <button
                             type="button"
                             onClick={() => {
@@ -402,7 +518,7 @@ export default function WithdrawForm({
                               setWithdrawItems(newItems);
                             }}
                             className="absolute top-1.5 right-1.5 p-1 bg-red-600 hover:bg-red-700 text-white rounded-full transition shadow-md z-10 cursor-pointer"
-                            title="ลบรูปภาพ"
+                            title={t('ลบรูปภาพ', 'Remove photo')}
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -410,16 +526,23 @@ export default function WithdrawForm({
                       ) : (
                         <label className="cursor-pointer w-full h-full flex flex-col items-center justify-center text-center p-2">
                           <Upload className="w-5 h-5 text-blue-600 mb-1" />
-                          <span className="text-[11px] font-bold text-gray-800">รูปที่ 2: ถ่าย QR Code / S/N *</span>
-                          <span className="text-[10px] text-red-600 font-bold">(ถ่ายแนวนอนเท่านั้น)</span>
-                          <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageChange(e, index, 'image2')} />
+                          <span className="text-[11px] font-bold text-gray-800">
+                            {t('รูปที่ 2: ถ่าย QR Code / S/N *', 'Photo 2: QR Code / S/N *')}
+                          </span>
+                          <span className="text-[10px] text-red-600 font-bold">
+                            {t('(ถ่ายแนวนอนเท่านั้น)', '(Landscape only)')}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => handleImageChange(e, index, 'image2')}
+                          />
                         </label>
                       )}
                     </div>
-
                   </div>
                 </div>
-
               </div>
             );
           })}
@@ -429,17 +552,17 @@ export default function WithdrawForm({
             onClick={handleAddItemRow}
             className="w-full py-3 border-2 border-dashed border-blue-400 hover:border-blue-500 text-blue-600 hover:bg-blue-50/50 font-black text-xs sm:text-sm rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
           >
-            <Plus className="w-4 h-4 font-bold" /> เพิ่มรายการเบิก
+            <Plus className="w-4 h-4 font-bold" /> {t('เพิ่มรายการเบิก', 'Add Withdrawal Item')}
           </button>
 
           {/* Modal ค้นหาอะไหล่ */}
           {isOpenModal && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
               <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-gray-100 flex flex-col max-h-[85vh] overflow-hidden">
-                
                 <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
                   <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
-                    <Search className="w-5 h-5 text-amber-500" /> ค้นหาและเลือกอะไหล่
+                    <Search className="w-5 h-5 text-amber-500" />{' '}
+                    {t('ค้นหาและเลือกอะไหล่', 'Search & Select Spare Part')}
                   </h3>
                   <button
                     type="button"
@@ -455,7 +578,10 @@ export default function WithdrawForm({
                     <Search className="w-4 h-4 text-gray-400 absolute left-4 top-3.5" />
                     <input
                       type="text"
-                      placeholder="พิมพ์รหัสรุ่นบอร์ด, ชื่อบอร์ดอะไหล่ หรือ รุ่นเครื่อง..."
+                      placeholder={t(
+                        'พิมพ์รหัสรุ่นบอร์ด, ชื่อบอร์ดอะไหล่ หรือ รุ่นเครื่อง...',
+                        'Search by board code, part name, or model...'
+                      )}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       className="w-full pl-11 pr-4 py-3 bg-gray-50 border border-amber-400 rounded-2xl text-sm outline-none focus:ring-2 focus:ring-amber-500/20 font-medium text-gray-900"
@@ -466,10 +592,16 @@ export default function WithdrawForm({
 
                 <div className="p-4 sm:px-6 pb-6 overflow-y-auto space-y-3 flex-1">
                   {filteredParts.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-gray-400">ไม่พบรายการอะไหล่ที่ตรงกัน</div>
+                    <div className="p-8 text-center text-sm text-gray-400">
+                      {t('ไม่พบรายการอะไหล่ที่ตรงกัน', 'No matching spare parts found')}
+                    </div>
                   ) : (
                     filteredParts.map((part) => {
-                      const displayCode = part.code || part.boardModelCode || part.model || 'ไม่มีรหัส';
+                      const displayCode =
+                        part.code ||
+                        part.boardModelCode ||
+                        part.model ||
+                        t('ไม่มีรหัส', 'No code');
                       const isOutOfStock = (part.stock ?? 0) <= 0;
 
                       return (
@@ -486,8 +618,8 @@ export default function WithdrawForm({
                             }
                           }}
                           className={`p-4 rounded-2xl border transition flex items-center justify-between gap-3 bg-white shadow-xs ${
-                            isOutOfStock 
-                              ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-200' 
+                            isOutOfStock
+                              ? 'opacity-50 cursor-not-allowed bg-gray-50 border-gray-200'
                               : 'border-gray-200 hover:border-amber-400 hover:shadow-md cursor-pointer'
                           }`}
                         >
@@ -496,23 +628,35 @@ export default function WithdrawForm({
                               <span className="font-mono font-bold text-amber-900 bg-amber-50/80 px-2.5 py-0.5 rounded-lg text-xs border border-amber-200/60">
                                 {displayCode}
                               </span>
-                              <span className="font-bold text-gray-900 text-sm truncate">{part.name}</span>
+                              <span className="font-bold text-gray-900 text-sm truncate">
+                                {part.name}
+                              </span>
                             </div>
 
                             <div className="text-xs font-semibold text-gray-500">
-                              รุ่นเครื่อง: <span className="font-bold text-gray-900">{part.model || 'ทุกรุ่น'}</span>
+                              {t('รุ่นเครื่อง:', 'Model:')}{' '}
+                              <span className="font-bold text-gray-900">
+                                {part.model || t('ทุกรุ่น', 'All models')}
+                              </span>
                             </div>
 
                             {part.location && (
                               <div className="text-xs font-semibold text-gray-500 flex items-center gap-1">
-                                <span>ตำแหน่ง:</span>
+                                <span>{t('ตำแหน่ง:', 'Location:')}</span>
                                 <span className="font-bold text-gray-900">{part.location}</span>
                               </div>
                             )}
                           </div>
 
-                          <span className={`text-xs px-3 py-2 rounded-xl shrink-0 font-bold ${!isOutOfStock ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60' : 'bg-red-50 text-red-600 border border-red-200'}`}>
-                            คงเหลือ: {part.stock ?? 0} {isOutOfStock ? '(หมด)' : ''}
+                          <span
+                            className={`text-xs px-3 py-2 rounded-xl shrink-0 font-bold ${
+                              !isOutOfStock
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                                : 'bg-red-50 text-red-600 border border-red-200'
+                            }`}
+                          >
+                            {t('คงเหลือ:', 'Stock:')} {part.stock ?? 0}{' '}
+                            {isOutOfStock ? t('(หมด)', '(Out)') : ''}
                           </span>
                         </div>
                       );
@@ -526,12 +670,15 @@ export default function WithdrawForm({
 
         <div className="space-y-1.5">
           <label className="block text-xs sm:text-sm font-bold text-gray-900">
-            หมายเหตุการเบิก / อาการซ่อม
+            {t('หมายเหตุการเบิก / อาการซ่อม', 'Withdrawal Notes / Repair Fault')}
           </label>
           <textarea
             name="note"
             rows={3}
-            placeholder="ระบุรายละเอียดการเบิกอะไหล่..."
+            placeholder={t(
+              'ระบุรายละเอียดการเบิกอะไหล่...',
+              'Enter spare part withdrawal details...'
+            )}
             className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none text-sm bg-white text-gray-900 placeholder-gray-400"
           />
         </div>
@@ -541,7 +688,7 @@ export default function WithdrawForm({
             href={`/dashboard/inventory/backups/${deviceId}`}
             className="py-3 bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 font-bold text-sm rounded-xl transition flex items-center justify-center shadow-xs text-center"
           >
-            ยกเลิก
+            {t('ยกเลิก', 'Cancel')}
           </Link>
           <button
             type="submit"
@@ -551,14 +698,13 @@ export default function WithdrawForm({
             {isPending ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin text-white mr-2" />
-                <span>กำลังบันทึกข้อมูล...</span>
+                <span>{t('กำลังบันทึกข้อมูล...', 'Saving...')}</span>
               </>
             ) : (
-              'ยืนยันการเบิกอะไหล่ทั้งหมด'
+              t('ยืนยันการเบิกอะไหล่ทั้งหมด', 'Confirm All Withdrawals')
             )}
           </button>
         </div>
-
       </form>
     </div>
   );

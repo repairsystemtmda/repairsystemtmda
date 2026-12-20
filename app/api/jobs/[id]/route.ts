@@ -14,6 +14,7 @@ async function updateJobById(
     const body = await request.json();
     const {
       status,
+      closedAt,
       customerName,
       phone,
       category,
@@ -28,7 +29,7 @@ async function updateJobById(
       hasWifiDongle,
     } = body;
 
-    // 🌟 0. ดึงข้อมูลผู้ใช้งานปัจจุบัน สำหรับบันทึก Audit Trail / ผู้บันทึก
+    // 0. ดึงข้อมูลผู้ใช้งานปัจจุบัน สำหรับบันทึก Audit Trail / ผู้บันทึก
     const cookieStore = await cookies();
     let currentUserId: string | null = null;
     let currentUserName: string | null = null;
@@ -36,7 +37,8 @@ async function updateJobById(
     try {
       const session = await getServerSession();
       if (session?.user) {
-        const sessionIdentifier = (session.user as any).id || session.user.email || session.user.name;
+        const sessionIdentifier =
+          (session.user as any).id || session.user.email || session.user.name;
         if (sessionIdentifier) {
           const foundAuthUser = await prisma.user.findFirst({
             where: {
@@ -44,9 +46,9 @@ async function updateJobById(
                 { id: sessionIdentifier },
                 { email: sessionIdentifier },
                 { username: sessionIdentifier },
-                { name: sessionIdentifier }
-              ]
-            }
+                { name: sessionIdentifier },
+              ],
+            },
           });
           if (foundAuthUser) {
             currentUserId = foundAuthUser.id;
@@ -57,9 +59,9 @@ async function updateJobById(
     } catch (e) {}
 
     if (!currentUserId) {
-      const userCookie = 
-        cookieStore.get('userId')?.value || 
-        cookieStore.get('user')?.value || 
+      const userCookie =
+        cookieStore.get('userId')?.value ||
+        cookieStore.get('user')?.value ||
         cookieStore.get('username')?.value ||
         cookieStore.get('session')?.value ||
         cookieStore.get('token')?.value;
@@ -67,12 +69,8 @@ async function updateJobById(
       if (userCookie) {
         const foundUser = await prisma.user.findFirst({
           where: {
-            OR: [
-              { id: userCookie },
-              { username: userCookie },
-              { name: userCookie }
-            ]
-          }
+            OR: [{ id: userCookie }, { username: userCookie }, { name: userCookie }],
+          },
         });
         if (foundUser) {
           currentUserId = foundUser.id;
@@ -94,11 +92,22 @@ async function updateJobById(
       return NextResponse.json({ error: 'Job not found' }, { status: 404 });
     }
 
+    const parsedClosedAt =
+      closedAt !== undefined
+        ? closedAt
+          ? new Date(closedAt)
+          : null
+        : undefined;
+
     // 1. อัปเดตข้อมูลใบงานหลัก
     const updatedJob = await prisma.job.update({
       where: { id },
       data: {
         status: status || undefined,
+        closedAt:
+          parsedClosedAt && !Number.isNaN(parsedClosedAt.getTime())
+            ? parsedClosedAt
+            : undefined,
         customerName: customerName || undefined,
         phone: phone || undefined,
         category: category || undefined,
@@ -109,8 +118,14 @@ async function updateJobById(
         wifiDongleSn: wifiDongleSn || undefined,
         note: note !== undefined ? note : undefined,
         backupDeviceId: backupDeviceId !== undefined ? backupDeviceId : undefined,
-        hasBox: hasBox !== undefined ? (hasBox === true || hasBox === 'true') : existingJob.hasBox,
-        hasWifiDongle: hasWifiDongle !== undefined ? (hasWifiDongle === true || hasWifiDongle === 'true') : existingJob.hasWifiDongle,
+        hasBox:
+          hasBox !== undefined
+            ? hasBox === true || hasBox === 'true'
+            : existingJob.hasBox,
+        hasWifiDongle:
+          hasWifiDongle !== undefined
+            ? hasWifiDongle === true || hasWifiDongle === 'true'
+            : existingJob.hasWifiDongle,
       },
     });
 
@@ -126,22 +141,23 @@ async function updateJobById(
       });
     }
 
-    // 🌟 3.1 ถ้าเปลี่ยนสถานะเป็นการสลับเปลี่ยนเครื่องสำรองถาวร ให้บันทึกผู้บันทึกพร้อมรูปเนมเพลท และนำเครื่องลูกค้าเข้าตารางเครื่องสำรอง
+    // 3.1 ถ้าเปลี่ยนสถานะเป็นการสลับเปลี่ยนเครื่องสำรองถาวร ให้บันทึกผู้บันทึกพร้อมรูปเนมเพลท และนำเครื่องลูกค้าเข้าตารางเครื่องสำรอง
     const permanentSwapStatuses = ['SWAPPED_PERMANENT', 'FINAL_SWAPPED_PERMANENT'];
     if (status && permanentSwapStatuses.includes(status)) {
-      const currentJobData = await prisma.job.findUnique({ 
+      const currentJobData = await prisma.job.findUnique({
         where: { id },
-        include: { images: true }
+        include: { images: true },
       });
 
-      const primaryImage = currentJobData?.images?.find(img => img.type?.includes('NAMEPLATE'))?.url || null;
-      
+      const primaryImage =
+        currentJobData?.images?.find((img) => img.type?.includes('NAMEPLATE'))?.url || null;
+
       if (currentJobData?.backupDeviceId) {
         await prisma.backupDevice.update({
           where: { id: currentJobData.backupDeviceId },
           data: {
             status: 'SWAPPED_PERMANENT',
-            receiverName: finalReceiverName, // 👈 บันทึกชื่อผู้บันทึกตรงนี้
+            receiverName: finalReceiverName,
             userId: validUserId,
             receiverId: validUserId,
             ...(primaryImage ? { imageUrl: primaryImage } : {}),
@@ -149,7 +165,6 @@ async function updateJobById(
         });
       }
 
-      // นำเครื่องของลูกค้ากลับมาเป็นเครื่องสำรองในคลัง (พร้อมใช้งาน)
       const customerSn = (currentJobData?.serialNumber || serialNumber || '').trim();
       const customerModel = (currentJobData?.model || model || '').trim();
       if (customerSn && customerModel) {
@@ -157,10 +172,7 @@ async function updateJobById(
           where: { serialNumber: customerSn },
         });
 
-        const normalizedCat =
-          currentJobData?.category ||
-          category ||
-          'อินเวอร์เตอร์';
+        const normalizedCat = currentJobData?.category || category || 'อินเวอร์เตอร์';
 
         const customerBackupData: any = {
           status: 'AVAILABLE',
@@ -198,6 +210,8 @@ async function updateJobById(
       'RETURNED',
       'CLOSED',
       'CANCELLED',
+      '10',
+      '11',
       'RETURNED_CUSTOMER_PICKUP',
       'RETURNED_SHIPPED',
       'RETURN_BACKUP_AND_DELIVER',
@@ -205,7 +219,9 @@ async function updateJobById(
     if (status && returnBackupStatuses.includes(status)) {
       const currentJobData = await prisma.job.findUnique({ where: { id } });
       if (currentJobData?.backupDeviceId) {
-        const targetBackup = await prisma.backupDevice.findUnique({ where: { id: currentJobData.backupDeviceId } });
+        const targetBackup = await prisma.backupDevice.findUnique({
+          where: { id: currentJobData.backupDeviceId },
+        });
         if (targetBackup?.status !== 'SWAPPED_PERMANENT') {
           await prisma.backupDevice.update({
             where: { id: currentJobData.backupDeviceId },
@@ -226,7 +242,6 @@ async function updateJobById(
   }
 }
 
-// GET: ดึงรายละเอียดใบงานรายตัวตาม ID พร้อมสต็อกและรูปภาพ
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ id: string }> | { id: string } }
@@ -234,7 +249,7 @@ export async function GET(
   try {
     const resolvedParams = await params;
     const id = resolvedParams.id;
-    
+
     const job = await prisma.job.findUnique({
       where: { id },
       include: {
@@ -264,7 +279,6 @@ export async function GET(
   }
 }
 
-// PUT: อัปเดตข้อมูลใบงาน
 export async function PUT(
   request: Request,
   context: { params: Promise<{ id: string }> | { id: string } }
@@ -272,7 +286,6 @@ export async function PUT(
   return updateJobById(request, context);
 }
 
-// PATCH: อัปเดตสถานะหรือข้อมูลใบงานบางส่วน
 export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> | { id: string } }
@@ -280,7 +293,6 @@ export async function PATCH(
   return updateJobById(request, context);
 }
 
-// DELETE: ลบใบงาน
 export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> | { id: string } }

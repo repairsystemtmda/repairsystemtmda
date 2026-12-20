@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface SparePart {
   id: string;
@@ -18,6 +19,7 @@ interface PartSearchModalProps {
 }
 
 export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
+  const { t } = useLanguage();
   const [isMounted, setIsMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,7 +55,7 @@ export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
   if (!isMounted) {
     return (
       <div className="w-full px-4 py-3.5 border border-gray-300 rounded-xl bg-white text-sm text-gray-500">
-        🔍 คลิกเพื่อค้นหาและเลือกอะไหล่...
+        {t('🔍 คลิกเพื่อค้นหาและเลือกอะไหล่...', '🔍 Click to search and select a spare part...')}
       </div>
     );
   }
@@ -67,8 +69,11 @@ export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
       >
         <span className="truncate pr-2">
           {selectedPart
-            ? `${selectedPart.name} (${getDisplayCode(selectedPart)}) - คงเหลือ: ${selectedPart.stock ?? 0}`
-            : '🔍 คลิกเพื่อค้นหาและเลือกอะไหล่...'}
+            ? t(
+                `${selectedPart.name} (${getDisplayCode(selectedPart)}) - คงเหลือ: ${selectedPart.stock ?? 0}`,
+                `${selectedPart.name} (${getDisplayCode(selectedPart)}) - Stock: ${selectedPart.stock ?? 0}`
+              )
+            : t('🔍 คลิกเพื่อค้นหาและเลือกอะไหล่...', '🔍 Click to search and select a spare part...')}
         </span>
         <svg className="w-5 h-5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -83,14 +88,13 @@ export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
           <div className="bg-white rounded-3xl w-full max-w-xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
-            
             {/* Header Modal */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <div className="flex items-center gap-2 text-amber-600 font-bold text-base sm:text-lg">
                 <svg className="w-5 h-5 sm:w-6 sm:h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                 </svg>
-                <span>ค้นหาและเลือกอะไหล่</span>
+                <span>{t('ค้นหาและเลือกอะไหล่', 'Search & Select Spare Part')}</span>
               </div>
               <button
                 type="button"
@@ -113,7 +117,7 @@ export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="พิมพ์รหัสรุ่นบอร์ด หรือชื่อบอร์ดอะไหล่..."
+                  placeholder={t('พิมพ์รหัสรุ่นบอร์ด หรือชื่อบอร์ดอะไหล่...', 'Enter board code or spare part name...')}
                   autoFocus
                   className="w-full pl-11 pr-4 py-3 border border-amber-400 rounded-2xl bg-white focus:ring-2 focus:ring-amber-500 outline-none text-sm text-gray-900 shadow-2xs font-medium"
                 />
@@ -124,7 +128,7 @@ export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
             <div className="p-4 overflow-y-auto space-y-3 flex-1 bg-white">
               {filteredParts.length === 0 ? (
                 <div className="text-center py-10 text-gray-500 text-sm">
-                  ไม่พบรายการอะไหล่ที่ค้นหา
+                  {t('ไม่พบรายการอะไหล่ที่ค้นหา', 'No matching spare parts found')}
                 </div>
               ) : (
                 filteredParts.map((part) => {
@@ -148,21 +152,26 @@ export default function PartSearchModal({ spareParts }: PartSearchModalProps) {
                           </span>
                         </div>
                         <div className="text-xs text-gray-600 flex items-center gap-1.5 flex-wrap font-medium">
-                          <span>รุ่นเครื่อง: <strong className="text-gray-900">{part.model || '-'}</strong></span>
+                          <span>
+                            {t('รุ่นเครื่อง:', 'Model:')}{' '}
+                            <strong className="text-gray-900">{part.model || '-'}</strong>
+                          </span>
                           <span className="text-gray-400">•</span>
-                          <span>ตำแหน่ง: <strong className="text-gray-900">{part.location || '-'}</strong></span>
+                          <span>
+                            {t('ตำแหน่ง:', 'Location:')}{' '}
+                            <strong className="text-gray-900">{part.location || '-'}</strong>
+                          </span>
                         </div>
                       </div>
 
                       <div className="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold shrink-0">
-                        คงเหลือ: {part.stock ?? 0}
+                        {t('คงเหลือ:', 'Stock:')} {part.stock ?? 0}
                       </div>
                     </div>
                   );
                 })
               )}
             </div>
-
           </div>
         </div>
       )}

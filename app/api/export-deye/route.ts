@@ -5,6 +5,8 @@ import path from 'path';
 import fs from 'fs';
 import sharp from 'sharp';
 
+const REPORT_TIMEZONE = 'Asia/Bangkok';
+
 function isInverterCategory(category?: string | null): boolean {
   const cat = (category || '').trim().toLowerCase();
   if (!cat) return true;
@@ -22,14 +24,121 @@ function isInverterCategory(category?: string | null): boolean {
   return cat.includes('อินเวอร์เตอร์') || cat.includes('inverter') || cat === 'inv';
 }
 
+function getStockLogBalanceKey(log: any): string {
+  const jobKey = log?.jobId || 'NO_JOB';
+  const partKey = log?.sparePartId || log?.sparePart?.id || log?.id || 'NO_PART';
+  return `${jobKey}::${partKey}`;
+}
+
+function getValidStockLogs(job: any): any[] {
+  const logs = Array.isArray(job?.stockLogs) ? job.stockLogs : [];
+  if (logs.length === 0) return [];
+
+  // รวมยอดสุทธิตาม jobId + sparePartId เพื่อหักล้างยอดเบิก (ติดลบ) กับยอดคืน RESTOCK (บวก)
+  const netBalanceMap = new Map<string, number>();
+  for (const log of logs) {
+    if (!log || log.type === 'RETURN') continue;
+    const qty = Number(log.quantity || 0);
+    const key = getStockLogBalanceKey(log);
+    netBalanceMap.set(key, (netBalanceMap.get(key) || 0) + qty);
+  }
+
+  // คืนเฉพาะ log ฝั่งเบิกที่อะไหล่นั้นยังมี "ยอดเบิกค้างสุทธิ" (< 0)
+  return logs
+    .filter((log: any) => {
+      if (!log || log.type === 'RETURN') return false;
+      const qty = Number(log.quantity || 0);
+      if (qty >= 0) return false;
+      const net = netBalanceMap.get(getStockLogBalanceKey(log)) ?? 0;
+      return net < 0;
+    })
+    .map((log: any) => {
+      const net = netBalanceMap.get(getStockLogBalanceKey(log)) ?? 0;
+      const remainingAbs = Math.min(Math.abs(Number(log.quantity || 0)), Math.abs(net));
+      return {
+        ...log,
+        remainingQuantity: remainingAbs,
+      };
+    });
+}
+
+function parseDateBoundary(value: string | null, endOfDay: boolean): Date | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (dateOnlyMatch) {
+    const [, y, m, d] = dateOnlyMatch;
+    const suffix = endOfDay ? 'T23:59:59.999+07:00' : 'T00:00:00.000+07:00';
+    const parsed = new Date(`${y}-${m}-${d}${suffix}`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  if (endOfDay && !trimmed.includes('T') && !trimmed.includes(':')) {
+    parsed.setHours(23, 59, 59, 999);
+  }
+  return parsed;
+}
+
+function getRepairDateSource(job: any, validLogs: any[]): Date {
+  const earliestLogTimestamp = validLogs
+    .map((log: any) => {
+      const rawDate = log?.createdAt || log?.loggedAt || log?.date;
+      if (!rawDate) return NaN;
+      const time = new Date(rawDate).getTime();
+      return Number.isNaN(time) ? NaN : time;
+    })
+    .filter((t: number) => !Number.isNaN(t))
+    .sort((a: number, b: number) => a - b)[0];
+
+  if (earliestLogTimestamp !== undefined) {
+    return new Date(earliestLogTimestamp);
+  }
+  if (job.closedAt) {
+    return new Date(job.closedAt);
+  }
+  return new Date(job.createdAt);
+}
+
+function dedupeStockLogs(logs: any[]): any[] {
+  const map = new Map<string, any>();
+  for (const log of logs || []) {
+    if (!log) continue;
+    const key =
+      log.id ??
+      `${log.jobId ?? ''}-${log.sparePartId ?? ''}-${log.createdAt ?? ''}-${log.quantity ?? ''}`;
+    if (!map.has(key)) {
+      map.set(key, log);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function buildItemDedupeKey(item: any, isBackupEntry: boolean): string {
+  const logIds = getValidStockLogs(item)
+    .map((l: any) => l.id ?? `${l.sparePartId ?? ''}-${l.createdAt ?? ''}-${l.quantity ?? ''}`)
+    .sort()
+    .join(',');
+
+  if (item.backupDeviceId) {
+    return `backup:${item.backupDeviceId}::${logIds}`;
+  }
+  return `${isBackupEntry ? 'backup' : 'job'}:${item.id}::${logIds}`;
+}
+
 export async function GET(request: Request) {
   try {
     const urlObj = new URL(request.url);
     const jobId = urlObj.searchParams.get('jobId');
+    const startDate = parseDateBoundary(urlObj.searchParams.get('startDate'), false);
+    const endDate = parseDateBoundary(urlObj.searchParams.get('endDate'), true);
 
     const whereCondition: any = jobId ? { id: jobId } : {};
 
-    // 1. ดึงข้อมูลงานซ่อมปกติ (Jobs)
+    // 1. ดึงข้อมูลงานซ่อมปกติ (Jobs) พร้อม stockLogs (รวมทั้งเบิกและคืน RESTOCK เพื่อนำมาหักล้างยอด)
     const rawJobs = await prisma.job.findMany({
       where: whereCondition,
       include: {
@@ -51,6 +160,14 @@ export async function GET(request: Request) {
       orderBy: { createdAt: 'desc' },
     });
 
+    // ผูก StockLog ของ BackupDevice ผ่าน Job.backupDeviceId
+    const backupLogsMap = new Map<string, any[]>();
+    for (const job of rawJobs) {
+      if (!job.backupDeviceId || !job.stockLogs?.length) continue;
+      const existing = backupLogsMap.get(job.backupDeviceId) ?? [];
+      backupLogsMap.set(job.backupDeviceId, dedupeStockLogs([...existing, ...job.stockLogs]));
+    }
+
     // 2. ดึงข้อมูลเครื่องสำรอง (Backup Devices)
     const rawBackupDevices = await prisma.backupDevice.findMany({
       include: {
@@ -60,31 +177,11 @@ export async function GET(request: Request) {
       orderBy: { createdAt: 'desc' },
     });
 
-    // ดึง StockLogs ทั้งหมดแล้วกรองเฉพาะของเครื่องสำรอง
-    const backupDeviceIds = rawBackupDevices.map((d) => d.id);
-    let backupStockLogs: any[] = [];
-    try {
-      const allStockLogs = await prisma.stockLog.findMany({
-        include: {
-          sparePart: true,
-          images: true,
-          user: true,
-        },
-      });
-      backupStockLogs = allStockLogs.filter((log: any) =>
-        backupDeviceIds.includes(log.backupDeviceId)
-      );
-    } catch (e) {
-      backupStockLogs = [];
-    }
-
-    // รวม stockLogs เข้ากับ BackupDevice แต่ละตัว
     const backupDevicesWithLogs = rawBackupDevices.map((dev) => ({
       ...dev,
-      stockLogs: backupStockLogs.filter((log: any) => log.backupDeviceId === dev.id),
+      stockLogs: backupLogsMap.get(dev.id) ?? [],
     }));
 
-    // แปลง BackupDevice ให้มีโครงสร้างเทียบเท่า Job
     const backupAsJobs = backupDevicesWithLogs.map((dev) => ({
       id: dev.id,
       category: dev.category,
@@ -103,34 +200,74 @@ export async function GET(request: Request) {
       responsibleParty: 'TMDA',
     }));
 
-    // รวมข้อมูลทั้งสองแหล่งเข้าด้วยกัน
-    const combinedList = [...rawJobs, ...backupAsJobs];
+    const seenKeys = new Set<string>();
+    const combinedList: any[] = [];
 
-    // กรองเฉพาะอินเวอร์เตอร์ของแบรนด์ Deye หรือ TMDA และ "ต้องเคยมีประวัติการเบิกอะไหล่ (hasLogs)" เท่านั้น
+    for (const item of rawJobs) {
+      const normalized = {
+        ...item,
+        stockLogs: dedupeStockLogs(item.stockLogs || []),
+      };
+      const key = buildItemDedupeKey(normalized, false);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        combinedList.push(normalized);
+      }
+    }
+
+    for (const item of backupAsJobs) {
+      const normalized = {
+        ...item,
+        stockLogs: dedupeStockLogs(item.stockLogs || []),
+      };
+      const key = buildItemDedupeKey(normalized, true);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        combinedList.push(normalized);
+      }
+    }
+
+    // กรองเฉพาะอินเวอร์เตอร์ของแบรนด์ Deye หรือ TMDA และ "ต้องมียอดเบิกอะไหล่ค้างสุทธิ (hasLogs)" เท่านั้น
     const jobs = combinedList.filter((job) => {
+      if (jobId && job.id !== jobId && job.backupDeviceId !== jobId) {
+        return false;
+      }
+
       const brandName = job.brand?.name || job.backupDevice?.brand?.name;
       const isDeyeOrTmda = brandName === 'Deye' || brandName === 'TMDA';
       const categoryVal = (job as any).category || job.backupDevice?.category;
       const isInverter = isInverterCategory(categoryVal);
 
-      const validLogs = job.stockLogs
-        ? job.stockLogs.filter(
-            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
-          )
-        : [];
-
+      const validLogs = getValidStockLogs(job);
       const hasLogs = validLogs.length > 0;
       const hasSerial = job.serialNumber || job.backupDevice?.serialNumber;
 
-      return isDeyeOrTmda && isInverter && hasSerial && hasLogs;
+      if (!isDeyeOrTmda || !isInverter || !hasSerial || !hasLogs) {
+        return false;
+      }
+
+      if (startDate || endDate) {
+        const repairDateSource = getRepairDateSource(job, validLogs);
+        const repairTime = repairDateSource.getTime();
+        if (startDate && repairTime < startDate.getTime()) return false;
+        if (endDate && repairTime > endDate.getTime()) return false;
+      }
+
+      return true;
+    });
+
+    jobs.sort((a, b) => {
+      const dateA = getRepairDateSource(a, getValidStockLogs(a)).getTime();
+      const dateB = getRepairDateSource(b, getValidStockLogs(b)).getTime();
+      if (dateB !== dateA) return dateB - dateA;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
     const workbook = new ExcelJS.Workbook();
 
-    // ฟังก์ชัน getImageBuffer: อ่าน EXIF และหมุนภาพออโต้ตามจริง
     const getImageBuffer = async (
       imgPath: string | null,
-      isNameplate: boolean = false
+      _isNameplate: boolean = false
     ): Promise<Buffer | null> => {
       if (!imgPath || imgPath === '-') return null;
       try {
@@ -175,9 +312,7 @@ export async function GET(request: Request) {
         }
 
         if (buffer) {
-          if (isNameplate) {
-            buffer = await sharp(buffer).rotate().toBuffer();
-          }
+          buffer = await sharp(buffer).rotate().jpeg({ quality: 90 }).toBuffer();
           return buffer;
         }
       } catch (err) {
@@ -270,9 +405,11 @@ export async function GET(request: Request) {
     let rowSeq1 = 1;
     for (const job of jobs) {
       const customer = job.brand?.name || job.backupDevice?.brand?.name || 'Deye';
-      const repairDate = job.closedAt
-        ? new Date(job.closedAt).toLocaleDateString('en-GB')
-        : new Date(job.createdAt).toLocaleDateString('en-GB');
+      const validLogs = getValidStockLogs(job);
+      const repairDateSource = getRepairDateSource(job, validLogs);
+      const repairDate = repairDateSource.toLocaleDateString('en-GB', {
+        timeZone: REPORT_TIMEZONE,
+      });
 
       const inverterId = job.serialNumber || job.backupDevice?.serialNumber || '-';
       const model = job.model || job.backupDevice?.model || '-';
@@ -282,12 +419,6 @@ export async function GET(request: Request) {
       const fault = 'Not working';
       const location = (job as any).faultLocation || 'LCD';
       const party = (job as any).responsibleParty || 'TMDA';
-
-      const validLogs = job.stockLogs
-        ? job.stockLogs.filter(
-            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
-          )
-        : [];
 
       const technicianFromLog = validLogs.find((log: any) => log.user?.name)?.user?.name;
       const personnel =
@@ -347,11 +478,7 @@ export async function GET(request: Request) {
     const maxLogs = Math.max(
       1,
       ...jobs.map((j) => {
-        const validLogs = j.stockLogs
-          ? j.stockLogs.filter(
-              (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
-            )
-          : [];
+        const validLogs = getValidStockLogs(j);
         return validLogs.length > 0 ? validLogs.length : 1;
       })
     );
@@ -415,11 +542,7 @@ export async function GET(request: Request) {
         imagesList[0]?.url ||
         null;
 
-      const validLogs = job.stockLogs
-        ? job.stockLogs.filter(
-            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
-          )
-        : [];
+      const validLogs = getValidStockLogs(job);
       const logs = validLogs.length > 0 ? validLogs : [null];
 
       const r1 = ws2.rowCount + 1;
@@ -568,11 +691,7 @@ export async function GET(request: Request) {
       const inverterId = job.serialNumber || job.backupDevice?.serialNumber || '-';
       const produtSn = job.productNo || job.backupDevice?.productNo || '-';
 
-      const validLogs = job.stockLogs
-        ? job.stockLogs.filter(
-            (log: any) => log.type !== 'RETURN' && (!log.quantity || log.quantity < 0)
-          )
-        : [];
+      const validLogs = getValidStockLogs(job);
       const logs = validLogs.length > 0 ? validLogs : [null];
 
       const startRow = ws3.rowCount + 1;

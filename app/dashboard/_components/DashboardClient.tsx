@@ -48,6 +48,14 @@ interface TechnicianStat {
   importantActions: number;
 }
 
+interface MonthlyComparisonItem {
+  monthKey: string;
+  labelTh: string;
+  labelEn: string;
+  reported: number;
+  completed: number;
+}
+
 interface DashboardClientProps {
   isAdmin: boolean;
   isManager: boolean;
@@ -66,8 +74,10 @@ interface DashboardClientProps {
   modelStats: Record<string, ModelStat>;
   categoryStats: Record<string, number>;
   monthlyStats: Record<string, number>;
+  monthlyComparisonStats?: MonthlyComparisonItem[];
   maxMonthlyCount: number;
   backupTotalCount: number;
+  backupRepairJobCount?: number;
   backupAvailable: number;
   backupBorrowed: number;
   backupInRepair: number;
@@ -100,8 +110,10 @@ export default function DashboardClient({
   modelStats,
   categoryStats,
   monthlyStats,
+  monthlyComparisonStats,
   maxMonthlyCount,
   backupTotalCount,
+  backupRepairJobCount = 0,
   backupAvailable,
   backupBorrowed,
   backupInRepair,
@@ -166,6 +178,23 @@ export default function DashboardClient({
     }
     return modelName;
   };
+
+  const comparisonRows: MonthlyComparisonItem[] =
+    monthlyComparisonStats && monthlyComparisonStats.length > 0
+      ? monthlyComparisonStats
+      : Object.entries(monthlyStats).map(([monthKey, reported]) => ({
+          monthKey,
+          labelTh: monthKey,
+          labelEn: formatMonthLabel(monthKey),
+          reported,
+          completed: 0,
+        }));
+
+  const effectiveMaxMonthly = Math.max(
+    maxMonthlyCount,
+    ...comparisonRows.flatMap((row) => [row.reported, row.completed]),
+    1
+  );
 
   return (
     <div className="min-h-screen bg-gray-50/50 pt-4 pb-12 px-3 sm:px-6">
@@ -305,7 +334,7 @@ export default function DashboardClient({
                     <CheckCheck className="w-5 h-5" />
                   </div>
                 </div>
-                <div className="pt-2 border-t border-emerald-50 flex items-center justify-between text-[10px] sm:text-[11px] font-semibold text-gray-500">
+                <div className="pt-2 border-t border-emerald-50 flex items-center justify-between text-[10px] sm:text-[11px] font-semibold text-gray-500 gap-2 flex-wrap">
                   <span>
                     {t('เสร็จวันนี้', 'Today')}:{' '}
                     <strong className="text-emerald-700">{todayCompletedCount}</strong>
@@ -314,6 +343,12 @@ export default function DashboardClient({
                     {t('เสร็จเดือนนี้', 'This month')}:{' '}
                     <strong className="text-emerald-700">{thisMonthCompletedCount}</strong>
                   </span>
+                  {backupRepairJobCount > 0 && (
+                    <span>
+                      {t('ซ่อมสำรอง', 'Backup jobs')}:{' '}
+                      <strong className="text-indigo-700">{backupRepairJobCount}</strong>
+                    </span>
+                  )}
                 </div>
               </div>
             </Link>
@@ -509,40 +544,72 @@ export default function DashboardClient({
           </div>
         )}
 
-        {/* สถิติรายเดือน */}
+        {/* สถิติรายเดือน (แจ้งซ่อม vs ซ่อมเสร็จ) */}
         {(isAdmin || isManager) && (
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 sm:p-6 space-y-4">
-            <h2 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
-              <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600 shrink-0" />{' '}
-              {t('สถิติรายเดือน', 'Monthly Statistics')}
-            </h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h2 className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
+                <FileText className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600 shrink-0" />{' '}
+                {t('สถิติรายเดือน', 'Monthly Statistics')}
+              </h2>
+
+              <div className="flex items-center gap-4 text-[11px] font-semibold text-gray-600">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-blue-500 inline-block" />
+                  <span>{t('แจ้งซ่อม', 'Reported')}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block" />
+                  <span>{t('ซ่อมเสร็จ', 'Completed')}</span>
+                </div>
+              </div>
+            </div>
 
             <div className="pt-4">
               <div className="flex items-end justify-around gap-2 sm:gap-4 h-64 border-b border-gray-200 pb-2 px-2">
-                {Object.entries(monthlyStats).map(([monthKey, count]) => {
-                  const heightPercent = Math.round((count / maxMonthlyCount) * 100);
-                  const displayMonth = formatMonthLabel(monthKey);
+                {comparisonRows.map((row) => {
+                  const reportedHeight = Math.round((row.reported / effectiveMaxMonthly) * 100);
+                  const completedHeight = Math.round((row.completed / effectiveMaxMonthly) * 100);
+                  const displayMonth = locale === 'th' ? row.labelTh : row.labelEn;
 
                   return (
                     <div
-                      key={monthKey}
+                      key={row.monthKey}
                       className="flex flex-col items-center flex-1 h-full justify-end group relative"
                     >
-                      <div className="absolute -top-14 opacity-0 group-hover:opacity-100 transition-all duration-200 bg-gray-900 text-white text-[11px] rounded-lg py-1.5 px-3 shadow-xl whitespace-nowrap z-20 pointer-events-none flex flex-col items-center">
+                      <div className="absolute -top-16 opacity-0 group-hover:opacity-100 transition-all duration-200 bg-gray-900 text-white text-[11px] rounded-lg py-1.5 px-3 shadow-xl whitespace-nowrap z-20 pointer-events-none flex flex-col items-center gap-0.5">
                         <span className="font-bold">{displayMonth}</span>
                         <span className="text-blue-300 font-semibold">
-                          {t('จำนวนแจ้งซ่อม', 'Jobs logged')}: {count}
+                          {t('แจ้งซ่อม', 'Reported')}: {row.reported}
+                        </span>
+                        <span className="text-emerald-300 font-semibold">
+                          {t('ซ่อมเสร็จ', 'Completed')}: {row.completed}
                         </span>
                       </div>
 
-                      <span className="text-[10px] sm:text-xs font-bold text-gray-600 mb-1">
-                        {count > 0 ? count : ''}
-                      </span>
+                      <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-bold mb-1">
+                        <span className="text-blue-600">{row.reported > 0 ? row.reported : ''}</span>
+                        <span className="text-emerald-600">
+                          {row.completed > 0 ? row.completed : ''}
+                        </span>
+                      </div>
 
-                      <div
-                        className="w-full max-w-[45px] sm:max-w-[60px] bg-blue-500 rounded-t-lg transition-all duration-500 hover:bg-blue-600 flex items-end justify-center shadow-sm"
-                        style={{ height: `${Math.max(heightPercent, 4)}%` }}
-                      />
+                      <div className="w-full max-w-[64px] sm:max-w-[82px] flex items-end justify-center gap-1 h-full px-0.5">
+                        <div
+                          className="w-1/2 bg-blue-500 rounded-t-md transition-all duration-500 hover:bg-blue-600 shadow-sm"
+                          style={{
+                            height: `${row.reported > 0 ? Math.max(reportedHeight, 5) : 0}%`,
+                          }}
+                          title={`${t('แจ้งซ่อม', 'Reported')}: ${row.reported}`}
+                        />
+                        <div
+                          className="w-1/2 bg-emerald-500 rounded-t-md transition-all duration-500 hover:bg-emerald-600 shadow-sm"
+                          style={{
+                            height: `${row.completed > 0 ? Math.max(completedHeight, 5) : 0}%`,
+                          }}
+                          title={`${t('ซ่อมเสร็จ', 'Completed')}: ${row.completed}`}
+                        />
+                      </div>
 
                       <span className="text-[10px] sm:text-xs font-semibold text-gray-700 mt-2 text-center whitespace-nowrap">
                         {displayMonth}
