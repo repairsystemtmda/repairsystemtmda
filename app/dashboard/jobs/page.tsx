@@ -32,7 +32,7 @@ import {
   Store,
 } from 'lucide-react';
 import { JOB_STATUSES, getStatusLabel } from '@/lib/constants';
-import { isInternalOrBackupJob } from '@/lib/jobUtils';
+import { isInternalOrBackupJob, matchJobStatus } from '@/lib/jobUtils';
 import { useLanguage } from '@/context/LanguageContext';
 
 interface Job {
@@ -639,32 +639,6 @@ function JobsContent() {
     }
   };
 
-  const matchJobStatusCustom = (jobStatus: string, filter: string) => {
-    if (filter === 'ALL') return true;
-    const upperJobStatus = (jobStatus || '').toUpperCase();
-    const upperFilter = (filter || '').toUpperCase();
-
-    if (upperFilter === 'PENDING') {
-      return upperJobStatus === 'PENDING' || upperJobStatus === 'WAITING_FOR_REPAIR';
-    }
-    if (upperFilter === 'IN_PROGRESS' || upperFilter === 'IN_REPAIR' || upperFilter === 'REPAIRING') {
-      return ['IN_PROGRESS', 'IN_REPAIR', 'REPAIRING', 'กำลังซ่อม'].includes(upperJobStatus);
-    }
-    if (upperFilter === 'RETURNED' || upperFilter === 'RETURNED_CUSTOMER_PICKUP') {
-      return [
-        'RETURNED',
-        'RETURNED_CUSTOMER_PICKUP',
-        'RETURNED_SHIPPED',
-        'RETURN_BACKUP_AND_DELIVER',
-        '10',
-        '11',
-        'DELIVERED',
-        'CLOSED',
-      ].includes(upperJobStatus);
-    }
-    return upperJobStatus === upperFilter;
-  };
-
   const filteredJobs = jobs
     .filter((job) => {
       if (isInternalOrBackupJob(job)) return false;
@@ -678,7 +652,7 @@ function JobsContent() {
         (job.model || '').toLowerCase().includes(q) ||
         (job.serialNumber || '').toLowerCase().includes(q);
 
-      const matchStatus = matchJobStatusCustom(job.status, statusFilter);
+      const matchStatus = matchJobStatus(job, statusFilter);
       const matchCategory =
         categoryFilter === 'ALL' || normalizeCategory(job.category) === normalizeCategory(categoryFilter);
       const matchBrand =

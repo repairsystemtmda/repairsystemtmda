@@ -6,6 +6,7 @@ import fs from 'fs';
 import sharp from 'sharp';
 
 const REPORT_TIMEZONE = 'Asia/Bangkok';
+const RETURN_STOCK_LOG_TYPES = new Set(['RETURN', 'RESTOCK', 'RETURN_TO_STOCK']);
 
 function isInverterCategory(category?: string | null): boolean {
   const cat = (category || '').trim().toLowerCase();
@@ -24,6 +25,11 @@ function isInverterCategory(category?: string | null): boolean {
   return cat.includes('อินเวอร์เตอร์') || cat.includes('inverter') || cat === 'inv';
 }
 
+function isReturnStockLog(log: any): boolean {
+  const type = String(log?.type || '').trim().toUpperCase();
+  return RETURN_STOCK_LOG_TYPES.has(type);
+}
+
 function getStockLogBalanceKey(log: any): string {
   const jobKey = log?.jobId || 'NO_JOB';
   const partKey = log?.sparePartId || log?.sparePart?.id || log?.id || 'NO_PART';
@@ -34,10 +40,10 @@ function getValidStockLogs(job: any): any[] {
   const logs = Array.isArray(job?.stockLogs) ? job.stockLogs : [];
   if (logs.length === 0) return [];
 
-  // รวมยอดสุทธิตาม jobId + sparePartId เพื่อหักล้างยอดเบิก (ติดลบ) กับยอดคืน RESTOCK (บวก)
+  // รวมยอดสุทธิตาม jobId + sparePartId เพื่อหักล้างยอดเบิก (ติดลบ) กับยอดคืนสต็อก (บวก)
   const netBalanceMap = new Map<string, number>();
   for (const log of logs) {
-    if (!log || log.type === 'RETURN') continue;
+    if (!log || isReturnStockLog(log)) continue;
     const qty = Number(log.quantity || 0);
     const key = getStockLogBalanceKey(log);
     netBalanceMap.set(key, (netBalanceMap.get(key) || 0) + qty);
@@ -46,7 +52,7 @@ function getValidStockLogs(job: any): any[] {
   // คืนเฉพาะ log ฝั่งเบิกที่อะไหล่นั้นยังมี "ยอดเบิกค้างสุทธิ" (< 0)
   return logs
     .filter((log: any) => {
-      if (!log || log.type === 'RETURN') return false;
+      if (!log || isReturnStockLog(log)) return false;
       const qty = Number(log.quantity || 0);
       if (qty >= 0) return false;
       const net = netBalanceMap.get(getStockLogBalanceKey(log)) ?? 0;
@@ -109,7 +115,7 @@ function dedupeStockLogs(logs: any[]): any[] {
     if (!log) continue;
     const key =
       log.id ??
-      `${log.jobId ?? ''}-${log.sparePartId ?? ''}-${log.createdAt ?? ''}-${log.quantity ?? ''}`;
+      `${log.jobId ?? ''}-${log.sparePartId ?? ''}-${log.type ?? ''}-${log.createdAt ?? ''}-${log.quantity ?? ''}`;
     if (!map.has(key)) {
       map.set(key, log);
     }
@@ -119,12 +125,15 @@ function dedupeStockLogs(logs: any[]): any[] {
 
 function buildItemDedupeKey(item: any, isBackupEntry: boolean): string {
   const logIds = getValidStockLogs(item)
-    .map((l: any) => l.id ?? `${l.sparePartId ?? ''}-${l.createdAt ?? ''}-${l.quantity ?? ''}`)
+    .map(
+      (l: any, idx: number) =>
+        l.id ?? `${l.sparePartId ?? ''}-${l.createdAt ?? ''}-${l.quantity ?? ''}-${idx}`
+    )
     .sort()
     .join(',');
 
   if (item.backupDeviceId) {
-    return `backup:${item.backupDeviceId}::${logIds}`;
+    return `backup:${item.backupDeviceId}:${item.id ?? ''}::${logIds}`;
   }
   return `${isBackupEntry ? 'backup' : 'job'}:${item.id}::${logIds}`;
 }
@@ -595,7 +604,7 @@ export async function GET(request: Request) {
           : '-';
 
         const fullBoardPath = log?.images?.[0]?.url || null;
-        const qrBoardPath = log?.images?.[1]?.url || log?.images?.[0]?.url || null;
+        const qrBoardPath = log?.images?.[1]?.url || null;
 
         const boardHeader = log ? `Inverter ID: ${inverterId}\nPCBA SN: ${boardSn}` : '-';
 

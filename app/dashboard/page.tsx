@@ -6,6 +6,12 @@ import {
   isBackupInRepair,
   isBackupSwappedPermanent,
 } from '@/lib/backupUtils';
+import {
+  isInternalOrBackupJob,
+  isReturnedOrClosedStatus,
+  PENDING_STATUS_CODES,
+  RETURNED_STATUS_CODES,
+} from '@/lib/jobUtils';
 import DashboardClient from './_components/DashboardClient';
 
 export const dynamic = 'force-dynamic';
@@ -46,22 +52,13 @@ export default async function Page({
     return status.includes('cancelled') || status.includes('ยกเลิก');
   };
 
-  const isBackupInternalJob = (job: any) => {
-    const customerName = (job.customerName || '').toLowerCase();
-    return (
-      Boolean(job.backupDeviceId) ||
-      customerName.includes('ซ่อมบำรุงในคลัง') ||
-      customerName.includes('เครื่องสำรอง')
-    );
-  };
-
   const activeRawJobs = rawJobs.filter((job) => !isCancelledJob(job));
 
-  // ใบงานลูกค้าหลัก (คง logic เดิม)
-  const jobs = activeRawJobs.filter((job) => !isBackupInternalJob(job));
+  // ใบงานลูกค้าหลัก (แยกใบงานซ่อมเครื่องสำรองออกตามกติกากลาง)
+  const jobs = activeRawJobs.filter((job) => !isInternalOrBackupJob(job));
 
   // ใบงานซ่อมเครื่องสำรองแยกต่างหาก เพื่อนำไปนับ KPI และสถิติโดยไม่ซ้ำกับ jobs
-  const backupRepairJobs = activeRawJobs.filter((job) => isBackupInternalJob(job));
+  const backupRepairJobs = activeRawJobs.filter((job) => isInternalOrBackupJob(job));
 
   const backupDevices = await prisma.backupDevice.findMany();
   const spareParts = await prisma.sparePart.findMany();
@@ -73,36 +70,6 @@ export default async function Page({
       user: true,
     },
   });
-
-  const isReturnedOrClosedStatus = (rawStatus?: string | null) => {
-    const status = (rawStatus || '').trim();
-    const upperStatus = status.toUpperCase();
-    return (
-      upperStatus === 'RETURN_BACKUP_AND_DELIVER' ||
-      upperStatus === 'RETURNED_SHIPPED' ||
-      upperStatus === 'RETURNED_CUSTOMER_PICKUP' ||
-      upperStatus === 'RETURNED' ||
-      upperStatus === 'DELIVERED' ||
-      upperStatus === 'CLOSED' ||
-      upperStatus === 'PICKUP' ||
-      upperStatus === 'DONE' ||
-      upperStatus === 'FINISHED' ||
-      upperStatus === 'CLAIM_NEW_MACHINE' ||
-      upperStatus === 'SWAPPED_PERMANENT' ||
-      upperStatus === 'FINAL_SWAPPED_PERMANENT' ||
-      status.includes('คืนเครื่องสำรอง') ||
-      status.includes('ส่งมอบ') ||
-      status.includes('คืน') ||
-      status.includes('ปิดงาน') ||
-      status.includes('เคลมเครื่องใหม่') ||
-      status.includes('สลับเปลี่ยนเครื่องสำรองให้ถาวร') ||
-      upperStatus.includes('RETURNED') ||
-      upperStatus.includes('PICKUP') ||
-      upperStatus.includes('DELIVERED') ||
-      upperStatus.includes('CLOSED') ||
-      upperStatus.includes('SUCCESS')
-    );
-  };
 
   const isCompletedRepairStatus = (rawStatus?: string | null) => {
     const status = (rawStatus || '').trim();
@@ -184,6 +151,8 @@ export default async function Page({
       upperStatus === 'กำลังซ่อม'
     ) {
       inRepairCount += 1;
+    } else if (PENDING_STATUS_CODES.has(upperStatus) || status.includes('รอ')) {
+      pendingDiagnoseCount += 1;
     } else {
       pendingDiagnoseCount += 1;
     }
@@ -357,20 +326,30 @@ export default async function Page({
     return cat;
   };
 
-  const modelStats: { [key: string]: { completed: number; pending: number; total: number } } = {};
+  const rawModelStats: { [key: string]: { completed: number; pending: number; total: number } } = {};
   jobs.forEach((job) => {
     const modelName = job.model || 'ไม่ระบุ Model';
-    if (!modelStats[modelName]) {
-      modelStats[modelName] = { completed: 0, pending: 0, total: 0 };
+    if (!rawModelStats[modelName]) {
+      rawModelStats[modelName] = { completed: 0, pending: 0, total: 0 };
     }
-    modelStats[modelName].total += 1;
+    rawModelStats[modelName].total += 1;
     const isCompleted = isJobCompletedForKpi(job) || job.closedAt != null;
     if (isCompleted) {
-      modelStats[modelName].completed += 1;
+      rawModelStats[modelName].completed += 1;
     } else {
-      modelStats[modelName].pending += 1;
+      rawModelStats[modelName].pending += 1;
     }
   });
+
+  const modelStats = Object.fromEntries(
+    Object.entries(rawModelStats).sort(
+      ([nameA, a], [nameB, b]) =>
+        b.total - a.total ||
+        b.pending - a.pending ||
+        b.completed - a.completed ||
+        nameA.localeCompare(nameB)
+    )
+  );
 
   const categoryStats: { [key: string]: number } = {};
   jobs.forEach((job) => {
@@ -379,7 +358,7 @@ export default async function Page({
     categoryStats[cat] = (categoryStats[cat] || 0) + 1;
   });
 
-  const backupModelStats: {
+  const rawBackupModelStats: {
     [key: string]: {
       available: number;
       borrowed: number;
@@ -390,8 +369,8 @@ export default async function Page({
   } = {};
   backupDevices.forEach((device) => {
     const modelName = device.model || 'ไม่ระบุ Model';
-    if (!backupModelStats[modelName]) {
-      backupModelStats[modelName] = {
+    if (!rawBackupModelStats[modelName]) {
+      rawBackupModelStats[modelName] = {
         available: 0,
         borrowed: 0,
         swapped: 0,
@@ -399,19 +378,25 @@ export default async function Page({
         total: 0,
       };
     }
-    backupModelStats[modelName].total += 1;
+    rawBackupModelStats[modelName].total += 1;
     const st = device.status;
 
     if (isBackupBorrowed(st)) {
-      backupModelStats[modelName].borrowed += 1;
+      rawBackupModelStats[modelName].borrowed += 1;
     } else if (isBackupAvailable(st)) {
-      backupModelStats[modelName].available += 1;
+      rawBackupModelStats[modelName].available += 1;
     } else if (isBackupSwappedPermanent(st)) {
-      backupModelStats[modelName].swapped += 1;
+      rawBackupModelStats[modelName].swapped += 1;
     } else {
-      backupModelStats[modelName].other += 1;
+      rawBackupModelStats[modelName].other += 1;
     }
   });
+
+  const backupModelStats = Object.fromEntries(
+    Object.entries(rawBackupModelStats).sort(
+      ([nameA, a], [nameB, b]) => b.total - a.total || nameA.localeCompare(nameB)
+    )
+  );
 
   const backupCategoryStats: { [key: string]: number } = {};
   backupDevices.forEach((device) => {
@@ -527,21 +512,14 @@ export default async function Page({
     const upperStatus = status.toUpperCase();
 
     const isImportantAction =
-      upperStatus === 'PENDING' ||
+      PENDING_STATUS_CODES.has(upperStatus) ||
+      RETURNED_STATUS_CODES.has(upperStatus) ||
       upperStatus === 'IN_REPAIR' ||
       upperStatus === 'REPAIRING' ||
       upperStatus === 'WAITING_DEYE_SEND' ||
       upperStatus === 'SENT_TO_DEYE' ||
       upperStatus === 'COMPLETED_BY_DEYE' ||
-      upperStatus === 'RETURN_BACKUP_AND_DELIVER' ||
-      upperStatus === 'RETURNED_SHIPPED' ||
-      upperStatus === 'RETURNED_CUSTOMER_PICKUP' ||
-      upperStatus === 'RETURNED' ||
-      upperStatus === 'DELIVERED' ||
-      upperStatus === 'CLOSED' ||
       upperStatus === 'CLAIM_NEW_MACHINE' ||
-      upperStatus === 'SWAPPED_PERMANENT' ||
-      upperStatus === 'FINAL_SWAPPED_PERMANENT' ||
       status.includes('เปิดใบงาน') ||
       status.includes('VVVIP') ||
       status.includes('ยืมเครื่องสำรอง') ||
