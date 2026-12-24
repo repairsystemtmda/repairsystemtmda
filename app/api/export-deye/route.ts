@@ -132,10 +132,13 @@ function buildItemDedupeKey(item: any, isBackupEntry: boolean): string {
     .sort()
     .join(',');
 
+  // รวมคีย์ของเครื่องสำรองให้เป็นหนึ่งเดียว ไม่ให้ Job ที่ผูก backupDeviceId ซ้ำกับ BackupDevice
   if (item.backupDeviceId) {
-    return `backup:${item.backupDeviceId}:${item.id ?? ''}::${logIds}`;
+    return `backup_device:${item.backupDeviceId}::${logIds}`;
   }
-  return `${isBackupEntry ? 'backup' : 'job'}:${item.id}::${logIds}`;
+
+  const serialKey = (item.serialNumber || '').trim().toUpperCase();
+  return `${isBackupEntry ? 'backup' : 'job'}:${item.id}:${serialKey}::${logIds}`;
 }
 
 export async function GET(request: Request) {
@@ -209,10 +212,15 @@ export async function GET(request: Request) {
       responsibleParty: 'TMDA',
     }));
 
+    const backupDeviceIds = new Set(rawBackupDevices.map((d) => d.id));
     const seenKeys = new Set<string>();
     const combinedList: any[] = [];
 
     for (const item of rawJobs) {
+      // ข้าม Job ที่อ้างอิง BackupDevice ซึ่งมีอยู่ในรายการ backupAsJobs แล้ว เพื่อกันซ้ำสองชั้น
+      if (item.backupDeviceId && backupDeviceIds.has(item.backupDeviceId)) {
+        continue;
+      }
       const normalized = {
         ...item,
         stockLogs: dedupeStockLogs(item.stockLogs || []),

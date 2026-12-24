@@ -10,6 +10,8 @@ const CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET || '';
 const CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN || '';
 
 const PENDING_VIDEO_TTL_MS = 5 * 60 * 1000; // อายุรอข้อความตามหลัง 5 นาที
+const LAST_MESSAGE_TTL_MS = 5 * 60 * 1000; // อายุข้อความ S/N ที่รอจับคู่กับวิดีโอ 5 นาที
+const ALERT_COOLDOWN_MS = 5 * 60 * 1000; // กันการแจ้งเตือนเลข SN เดิมซ้ำในห้องเดิม
 
 interface PendingVideoEntry {
   testVideoId: string;
@@ -25,11 +27,45 @@ interface PendingVideoEntry {
   isGroup: boolean;
 }
 
-// ใช้เก็บข้อความล่าสุดที่ User พิมพ์มาก่อนส่งวิดีโอ (Key: userId, Value: textMessage)
-const userLastMessage = new Map<string, string>();
+interface LastMessageEntry {
+  text: string;
+  createdAt: number;
+}
+
+// ใช้เก็บข้อความล่าสุดที่ User พิมพ์มาก่อนส่งวิดีโอ (มี TTL กันค้างข้ามเครื่อง/ข้ามชั่วโมง)
+const userLastMessage = new Map<string, LastMessageEntry>();
 
 // ใช้เก็บรายการคลิปวิดีโอที่รอข้อความตามหลังภายใน 5 นาที (Key: userId, Value: PendingVideoEntry[])
 const pendingVideos = new Map<string, PendingVideoEntry[]>();
+
+// ใช้กันการแจ้งเตือนซ้ำข้าม event ในช่วงเวลาสั้นๆ
+const recentAlerts = new Map<string, number>();
+
+function getValidLastMessage(userId: string, nowMs: number): LastMessageEntry | null {
+  const entry = userLastMessage.get(userId);
+  if (!entry) return null;
+
+  if (nowMs - entry.createdAt > LAST_MESSAGE_TTL_MS) {
+    userLastMessage.delete(userId);
+    return null;
+  }
+
+  return entry;
+}
+
+function hasRecentAlert(sourceId: string, serial4Digits: string, nowMs: number): boolean {
+  const key = `${sourceId}:${serial4Digits}`;
+  const lastAlertAt = recentAlerts.get(key);
+  if (lastAlertAt && nowMs - lastAlertAt <= ALERT_COOLDOWN_MS) {
+    return true;
+  }
+  return false;
+}
+
+function markAlertSent(sourceId: string, serial4Digits: string, nowMs: number) {
+  const key = `${sourceId}:${serial4Digits}`;
+  recentAlerts.set(key, nowMs);
+}
 
 function getBangkokDateParts(date: Date = new Date()) {
   const bangkokNow = new Date(date.toLocaleString('en-US', { timeZone: 'Asia/Bangkok' }));
@@ -95,15 +131,17 @@ async function sendLineMessage(replyTokenOrTo: string, text: string, isGroup: bo
     ? 'https://api.line.me/v2/bot/message/push'
     : 'https://api.line.me/v2/bot/message/reply';
 
-  const body = isGroup ? {
-    to: sourceId,
-    messages: [{ type: 'text', text: text }]
-  } : {
-    replyToken: replyTokenOrTo,
-    messages: [{ type: 'text', text: text }]
-  };
+  const body = isGroup
+    ? {
+        to: sourceId,
+        messages: [{ type: 'text', text }],
+      }
+    : {
+        replyToken: replyTokenOrTo,
+        messages: [{ type: 'text', text }],
+      };
 
-  await fetch(url, {
+  const res = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -111,6 +149,11 @@ async function sendLineMessage(replyTokenOrTo: string, text: string, isGroup: bo
     },
     body: JSON.stringify(body),
   });
+
+  if (!res.ok) {
+    const rawBody = await res.text();
+    console.error('[LINE_SEND_ERROR]', res.status, rawBody);
+  }
 }
 
 // ฟังก์ชันตรวจสอบสถานะการเบิกอะไหล่จากเลข SN 4 ตัวท้าย และแจ้งเตือนผ่าน LINE
@@ -122,13 +165,18 @@ async function checkSparePartsAndAlert(
 ) {
   if (serial4Digits === 'NoSN') return;
 
+  const nowMs = Date.now();
+  if (hasRecentAlert(sourceId, serial4Digits, nowMs)) {
+    return;
+  }
+
   const setting = await prisma.systemSetting.findUnique({
     where: { id: 'default' },
   });
   const isAlertEnabled = setting ? setting.lineOaAlertEnabled : true;
 
   if (!isAlertEnabled) {
-    console.log(`🔕 ข้ามการส่งข้อความแจ้งเตือน เนื่องจากฟังก์ชันแจ้งเตือนถูกปิดใช้งานในตั้งค่าระบบ`);
+    console.log('🔕 ข้ามการส่งข้อความแจ้งเตือน เนื่องจากฟังก์ชันแจ้งเตือนถูกปิดใช้งานในตั้งค่าระบบ');
     return;
   }
 
@@ -138,16 +186,23 @@ async function checkSparePartsAndAlert(
         endsWith: serial4Digits,
       },
     },
-    include: {
-      stockLogs: true,
+    select: {
+      id: true,
+      jobNo: true,
+      serialNumber: true,
+      stockLogs: {
+        take: 1,
+        select: { id: true },
+      },
     },
     orderBy: { createdAt: 'desc' },
   });
 
-  // ถ้าเจอใบงาน แต่ยังไม่มีประวัติการเบิกอะไหล่ ส่ง LINE เตือน (ข้อความแบบสั้นกระชับตามต้องการ)
+  // ถ้าเจอใบงาน แต่ยังไม่มีประวัติการเบิกอะไหล่ ส่ง LINE เตือนทันที
   if (targetJob && (!targetJob.stockLogs || targetJob.stockLogs.length === 0)) {
     const warningText = `⚠️ [Alert] แจ้งเตือนเบิกอะไหล่ SN: [${serial4Digits}] ยังไม่ได้ทำรายการเบิกอะไหล่ (Spare Parts Not Issued) กรุณาตรวจสอบครับ`;
     await sendLineMessage(replyToken, warningText, isGroup, sourceId);
+    markAlertSent(sourceId, serial4Digits, nowMs);
   }
 }
 
@@ -171,21 +226,22 @@ export async function POST(req: NextRequest) {
       if (event.type === 'message') {
         const userId = event.source.userId;
         const messageType = event.message.type;
+        const sourceId = event.source.groupId || event.source.roomId || event.source.userId;
+        const isGroup = Boolean(event.source.groupId || event.source.roomId);
 
-        // 1. กรณีช่างพิมพ์ข้อความเข้ามา
+        // 1. กรณีช่างพิมพ์ข้อความเข้ามา -> ตรวจและแจ้งเตือน SN ทันที
         if (messageType === 'text') {
           const textMessage = event.message.text.trim();
           console.log(`ได้รับข้อความจาก ${userId}: ${textMessage}`);
 
           const nowMs = Date.now();
           const { bangkokDateKey } = getBangkokDateParts(new Date(nowMs));
+          const { serial4Digits, safeTextInfo } = parseVideoNamingFromText(textMessage);
 
           // ล้างคลิปที่หมดอายุเกิน 5 นาที หรือข้ามวันแล้วทิ้งก่อนตรวจสอบ
           const validPendingList = cleanupExpiredPendingVideos(userId, nowMs, bangkokDateKey);
 
-          // หากมีคลิปที่รอข้อความตามหลังอยู่ภายใน 5 นาที และเป็นวันเดียวกัน -> จับคู่กับคลิปล่าสุด
           if (validPendingList.length > 0) {
-            // ดึงคลิปล่าสุดและนำออกจากรายการรอทันที เพื่อไม่ให้ใช้ซ้ำหรือเปลี่ยนชื่อทับคลิปอื่นผิดตัว
             const latestVideo = validPendingList.pop()!;
             if (validPendingList.length > 0) {
               pendingVideos.set(userId, validPendingList);
@@ -193,7 +249,9 @@ export async function POST(req: NextRequest) {
               pendingVideos.delete(userId);
             }
 
-            const { serial4Digits, safeTextInfo } = parseVideoNamingFromText(textMessage);
+            // ล้างข้อความเก่าที่ค้างอยู่เพื่อไม่ให้ไปจับคู่กับวิดีโอเครื่องถัดไป
+            userLastMessage.delete(userId);
+
             const newFileName = `${safeTextInfo}_${serial4Digits}_${latestVideo.dateTimeCode}.mp4`;
             const newFilePath = path.join(latestVideo.uploadDir, newFileName);
             const newDbVideoPath = `/uploads/videos/${latestVideo.yearStr}/${latestVideo.monthStr}/${latestVideo.dayStr}/${newFileName}`;
@@ -209,39 +267,38 @@ export async function POST(req: NextRequest) {
                   videoPath: newDbVideoPath,
                 },
               });
-
-              await checkSparePartsAndAlert(
-                serial4Digits,
-                event.replyToken,
-                latestVideo.isGroup,
-                latestVideo.sourceId
-              );
             } else {
               console.warn(`ไม่พบไฟล์ต้นทางสำหรับเปลี่ยนชื่อ: ${latestVideo.filePath}`);
             }
+
+            await checkSparePartsAndAlert(
+              serial4Digits,
+              event.replyToken,
+              latestVideo.isGroup,
+              latestVideo.sourceId
+            );
           } else {
-            // ไม่มีคลิปรออยู่ (หรือเกิน 5 นาที / ข้ามวันไปแล้ว) -> เก็บข้อความไว้รอวิดีโอถัดไปตามปกติ
-            userLastMessage.set(userId, textMessage);
+            // เก็บข้อความไว้รอจับคู่กับวิดีโอถัดไป (มี TTL 5 นาที) และยิงตรวจแจ้งเตือนจากข้อความทันที
+            userLastMessage.set(userId, { text: textMessage, createdAt: nowMs });
+            await checkSparePartsAndAlert(serial4Digits, event.replyToken, isGroup, sourceId);
           }
         }
 
-        // 2. กรณีส่งวิดีโอเข้ามา
+        // 2. กรณีส่งวิดีโอเข้ามา -> บันทึกไฟล์และตั้งชื่อจากข้อความที่ยังไม่หมดอายุ (ไม่ยิงแจ้งเตือนซ้ำจากข้อความเก่า)
         else if (messageType === 'video') {
-          // 📌 ตรวจสอบสถานะการตั้งค่าจากฐานข้อมูลว่าอนุญาตให้บันทึกวิดีโอหรือไม่
           const setting = await prisma.systemSetting.findUnique({
             where: { id: 'default' },
           });
           const isSaveVideoEnabled = setting ? setting.lineOaSaveVideo : true;
 
           if (!isSaveVideoEnabled) {
-            console.log(`⏸️ ข้ามการบันทึกวิดีโอ เนื่องจากฟังก์ชันถูกปิดใช้งานในตั้งค่าระบบ`);
+            console.log('⏸️ ข้ามการบันทึกวิดีโอ เนื่องจากฟังก์ชันถูกปิดใช้งานในตั้งค่าระบบ');
             continue;
           }
 
           const messageId = event.message.id;
           console.log(`ได้รับไฟล์วิดีโอ (Message ID: ${messageId}) จาก ${userId}`);
 
-          // ดึงไฟล์วิดีโอจาก LINE Messaging API
           const videoRes = await fetch(`https://api-data.line.me/v2/bot/message/${messageId}/content`, {
             headers: {
               Authorization: `Bearer ${CHANNEL_ACCESS_TOKEN}`,
@@ -261,44 +318,34 @@ export async function POST(req: NextRequest) {
               fs.mkdirSync(uploadDir, { recursive: true });
             }
 
-            // ตรวจสอบว่ามีข้อความที่ช่างพิมพ์ไว้ก่อนหน้านี้ในหน่วยความจำหรือไม่
-            const existingText = userLastMessage.get(userId);
-            const hasTextInMemory = Boolean(existingText && existingText.trim());
-            const rawText = hasTextInMemory ? existingText!.trim() : 'UnknownText';
+            const existingEntry = getValidLastMessage(userId, nowMs);
+            const rawText = existingEntry && existingEntry.text.trim() ? existingEntry.text.trim() : 'UnknownText';
 
             const { serial4Digits, safeTextInfo } = parseVideoNamingFromText(rawText);
 
             const fileName = `${safeTextInfo}_${serial4Digits}_${dateTimeCode}.mp4`;
             const filePath = path.join(uploadDir, fileName);
 
-            // บันทึกไฟล์ลงโฟลเดอร์
             fs.writeFileSync(filePath, buffer);
 
             const dbVideoPath = `/uploads/videos/${yearStr}/${monthStr}/${dayStr}/${fileName}`;
             console.log(`บันทึกวิดีโอสำเร็จที่: ${filePath}`);
 
-            // บันทึกข้อมูลลงตาราง TestVideo ในฐานข้อมูล
             const createdVideo = await prisma.testVideo.create({
               data: {
-                messageId: messageId,
-                userId: userId,
+                messageId,
+                userId,
                 serialNo: serial4Digits !== 'NoSN' ? serial4Digits : null,
                 videoPath: dbVideoPath,
                 jobId: null,
               },
             });
 
-            console.log(`บันทึกข้อมูลลงฐานข้อมูลเรียบร้อยแล้ว`);
+            console.log('บันทึกข้อมูลลงฐานข้อมูลเรียบร้อยแล้ว');
 
-            const sourceId = event.source.groupId || event.source.roomId || event.source.userId;
-            const isGroup = !!event.source.groupId || !!event.source.roomId;
-
-            if (hasTextInMemory) {
-              // กรณีมีข้อความพิมพ์มาก่อนแล้ว -> ตรวจสอบเบิกอะไหล่และล้างข้อความชั่วคราวทันที
-              await checkSparePartsAndAlert(serial4Digits, event.replyToken, isGroup, sourceId);
+            if (existingEntry) {
               userLastMessage.delete(userId);
             } else {
-              // กรณียังไม่มีข้อความในหน่วยความจำ -> เก็บคลิปเข้าคิวรอข้อความตามหลัง 5 นาที (วันเดียวกัน)
               const validList = cleanupExpiredPendingVideos(userId, nowMs, bangkokDateKey);
               validList.push({
                 testVideoId: createdVideo.id,
